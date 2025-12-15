@@ -71,10 +71,5 @@ npm run dev
 chefhouse/
 ├── frontend/          # React frontend
 ├── backend/           # Node.js backend
-└── shared/            # Shared types/utilities
 ```
-
-## Development
-
-See `.cursor/plans/restaurant_social_app_2026_professional.md` for the complete development plan.
 
