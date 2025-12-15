@@ -507,8 +507,6 @@ export const updateChefProfile = onCall(async (request) => {
       throw new HttpsError("not-found", "Profile not found");
     }
 
-    const existingData = profileDoc.data() as ChefProfileData;
-
     // Prepare update data (only allow updating specific fields)
     const updateData: Partial<ChefProfileData> = {
       updatedAt: admin.firestore.Timestamp.now(),
