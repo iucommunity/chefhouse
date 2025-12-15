@@ -238,7 +238,9 @@ export default function ChefProfileCreatePage() {
     },
     onSuccess: () => {
       toast.success('Profile published! You can now create experiences.')
-      navigate('/feed')
+      // Refetch profile to update status
+      profileQuery.refetch()
+      // Don't navigate - let chef continue editing if needed
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to publish profile')
@@ -249,6 +251,7 @@ export default function ChefProfileCreatePage() {
   const handleSaveDraft = async () => {
     const formData = watch()
     
+    setIsSaving(true)
     try {
       // Upload images if new files selected (with error handling)
       let avatarUrl = formData.avatarUrl || null
@@ -303,6 +306,8 @@ export default function ChefProfileCreatePage() {
     } catch (error: any) {
       console.error('Save draft error:', error)
       toast.error(error.message || 'Failed to save profile')
+    } finally {
+      setIsSaving(false)
     }
   }
 
@@ -322,6 +327,7 @@ export default function ChefProfileCreatePage() {
       return
     }
 
+    setIsPublishing(true)
     try {
       // Upload images if new files selected (with error handling)
       let avatarUrl = formData.avatarUrl || null
@@ -364,6 +370,8 @@ export default function ChefProfileCreatePage() {
       await publishMutation.mutateAsync()
     } catch (error: any) {
       toast.error(error.message || 'Failed to publish profile')
+    } finally {
+      setIsPublishing(false)
     }
   }
 
@@ -398,6 +406,10 @@ export default function ChefProfileCreatePage() {
 
   const profileStatus = profileQuery.data?.status || 'draft'
   const isPublished = profileStatus === 'published'
+  
+  // Separate loading states for independent button behavior
+  const [isSaving, setIsSaving] = useState(false)
+  const [isPublishing, setIsPublishing] = useState(false)
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -816,30 +828,28 @@ export default function ChefProfileCreatePage() {
                   // Error already handled in handleSaveDraft
                 }
               }}
-              isLoading={updateMutation.isPending}
-              disabled={updateMutation.isPending || publishMutation.isPending}
+              isLoading={isSaving}
+              disabled={isSaving || isPublishing}
             >
               <Save className="h-4 w-4 mr-2" />
               Save & Close
             </Button>
             <div className="flex gap-3">
-              {!isPublished && (
-                <Button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await handlePublish()
-                    } catch (error) {
-                      // Error already handled in handlePublish
-                    }
-                  }}
-                  isLoading={updateMutation.isPending || publishMutation.isPending}
-                  disabled={updateMutation.isPending || publishMutation.isPending}
-                >
-                  <Eye className="h-4 w-4 mr-2" />
-                  Publish Profile
-                </Button>
-              )}
+              <Button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await handlePublish()
+                  } catch (error) {
+                    // Error already handled in handlePublish
+                  }
+                }}
+                isLoading={isPublishing}
+                disabled={isSaving || isPublishing}
+              >
+                <Eye className="h-4 w-4 mr-2" />
+                {isPublished ? 'Republish Profile' : 'Publish Profile'}
+              </Button>
             </div>
           </motion.div>
         </form>

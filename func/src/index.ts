@@ -584,12 +584,12 @@ export const publishChefProfile = onCall(async (request) => {
       );
     }
 
-    // Allow publishing if status is draft or if status doesn't exist (new profiles)
+    // Allow publishing if status is draft, published (for republishing), or if status doesn't exist (new profiles)
     const currentStatus = profileData.status || "draft";
-    if (currentStatus !== "draft") {
+    if (currentStatus !== "draft" && currentStatus !== "published") {
       throw new HttpsError(
         "failed-precondition",
-        `Only draft profiles can be published. Current status: ${currentStatus}`
+        `Only draft or published profiles can be republished. Current status: ${currentStatus}`
       );
     }
 
