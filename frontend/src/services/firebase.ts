@@ -191,32 +191,62 @@ export const firestoreService = {
 export const storageService = {
   // Upload file
   uploadFile: async (path: string, file: File): Promise<string> => {
-    const storageRef = ref(storage, path)
-    await uploadBytes(storageRef, file)
-    return await getDownloadURL(storageRef)
+    try {
+      const storageRef = ref(storage, path)
+      await uploadBytes(storageRef, file)
+      return await getDownloadURL(storageRef)
+    } catch (error: any) {
+      console.error('Storage upload error:', error)
+      throw new Error(`Failed to upload file: ${error.message || 'Unknown error'}`)
+    }
   },
 
   // Delete file
   deleteFile: async (path: string): Promise<void> => {
-    const storageRef = ref(storage, path)
-    await deleteObject(storageRef)
+    try {
+      const storageRef = ref(storage, path)
+      await deleteObject(storageRef)
+    } catch (error: any) {
+      console.error('Storage delete error:', error)
+      // Don't throw - deletion failures are not critical
+    }
   },
 
   // Upload avatar
   uploadAvatar: async (userId: string, file: File): Promise<string> => {
-    const path = `avatars/${userId}/${Date.now()}_${file.name}`
+    // Validate file type
+    if (!file.type.startsWith('image/')) {
+      throw new Error('File must be an image')
+    }
+    
+    // Validate file size (max 5MB)
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error('Image size must be less than 5MB')
+    }
+    
+    const path = `avatars/${userId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
     return storageService.uploadFile(path, file)
   },
 
   // Upload cover image
   uploadCover: async (userId: string, file: File): Promise<string> => {
-    const path = `covers/${userId}/${Date.now()}_${file.name}`
+    // Validate file type
+    if (!file.type.startsWith('image/')) {
+      throw new Error('File must be an image')
+    }
+    
+    // Validate file size (max 10MB for covers)
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('Cover image size must be less than 10MB')
+    }
+    
+    const path = `covers/${userId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
     return storageService.uploadFile(path, file)
   },
 
   // Upload post media
   uploadPostMedia: async (postId: string, file: File): Promise<string> => {
-    const path = `posts/${postId}/${Date.now()}_${file.name}`
+    const path = `posts/${postId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
     return storageService.uploadFile(path, file)
   },
 }

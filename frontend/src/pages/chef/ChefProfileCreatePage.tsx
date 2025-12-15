@@ -10,7 +10,6 @@ import {
   Upload, 
   X, 
   Plus, 
-  MapPin, 
   Award, 
   Sparkles,
   Save,
@@ -22,7 +21,39 @@ import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
 import toast from 'react-hot-toast'
 
-const chefProfileSchema = z.object({
+// Draft schema - lenient validation for saving incomplete profiles
+const draftProfileSchema = z.object({
+  // Identity
+  fullName: z.string().optional(),
+  chefTitle: z.string().optional(),
+  primaryLocation: z.object({
+    city: z.string().optional(),
+    country: z.string().optional(),
+  }).optional().nullable(),
+  
+  // Expertise
+  experienceLevel: z.enum(['0-2', '3-5', '6-10', '10+']).optional().nullable(),
+  cuisineFocus: z.array(z.string()).default([]),
+  signatureTechniques: z.array(z.string()).default([]),
+  
+  // Philosophy
+  cookingValues: z.string().max(500, 'Must be 500 characters or less').optional(),
+  ingredientPhilosophy: z.string().max(500, 'Must be 500 characters or less').optional(),
+  sustainabilityStance: z.string().max(500, 'Must be 500 characters or less').optional(),
+  
+  // Credibility
+  pastRestaurants: z.array(z.string()).default([]),
+  certifications: z.array(z.string()).default([]),
+  awards: z.array(z.string()).default([]),
+  
+  // Presence
+  introStatement: z.string().max(300, 'Must be 300 characters or less').optional(),
+  avatarUrl: z.string().optional().nullable(),
+  coverImageUrl: z.string().optional().nullable(),
+})
+
+// Publish schema - strict validation for publishing
+const publishProfileSchema = z.object({
   // Identity
   fullName: z.string().min(2, 'Name must be at least 2 characters'),
   chefTitle: z.string().min(3, 'Chef title is required (e.g., "Farm-to-Table Specialist")'),
@@ -52,7 +83,7 @@ const chefProfileSchema = z.object({
   coverImageUrl: z.string().optional(),
 })
 
-type ChefProfileForm = z.infer<typeof chefProfileSchema>
+type ChefProfileForm = z.infer<typeof draftProfileSchema>
 
 const CUISINE_OPTIONS = [
   'Italian', 'French', 'Japanese', 'Chinese', 'Thai', 'Indian', 'Mexican',
@@ -73,7 +104,6 @@ export default function ChefProfileCreatePage() {
   const [coverFile, setCoverFile] = useState<File | null>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
   const [coverPreview, setCoverPreview] = useState<string | null>(null)
-  const [isPublishing, setIsPublishing] = useState(false)
 
   // Get current user
   useEffect(() => {
@@ -97,40 +127,36 @@ export default function ChefProfileCreatePage() {
   })
 
   const { register, handleSubmit, formState: { errors }, control, setValue, watch } = useForm<ChefProfileForm>({
-    resolver: zodResolver(chefProfileSchema),
+    resolver: zodResolver(draftProfileSchema),
+    mode: 'onChange',
     defaultValues: {
+      fullName: '',
+      chefTitle: '',
+      primaryLocation: null,
+      experienceLevel: null,
       cuisineFocus: [],
       signatureTechniques: [],
       pastRestaurants: [],
       certifications: [],
       awards: [],
+      introStatement: '',
+      cookingValues: '',
+      ingredientPhilosophy: '',
+      sustainabilityStance: '',
+      avatarUrl: null,
+      coverImageUrl: null,
     },
   })
 
-  const {
-    fields: cuisineFields,
-    append: appendCuisine,
-    remove: removeCuisine,
-  } = useFieldArray({
-    control,
-    name: 'cuisineFocus',
-  })
-
-  const {
-    fields: techniqueFields,
-    append: appendTechnique,
-    remove: removeTechnique,
-  } = useFieldArray({
-    control,
-    name: 'signatureTechniques',
-  })
+  // Note: cuisineFocus and signatureTechniques are handled via button clicks, not useFieldArray
+  // Only pastRestaurants, certifications, and awards use useFieldArray
 
   const {
     fields: restaurantFields,
     append: appendRestaurant,
     remove: removeRestaurant,
   } = useFieldArray({
-    control,
+    control: control as any,
     name: 'pastRestaurants',
   })
 
@@ -139,7 +165,7 @@ export default function ChefProfileCreatePage() {
     append: appendCert,
     remove: removeCert,
   } = useFieldArray({
-    control,
+    control: control as any,
     name: 'certifications',
   })
 
@@ -148,7 +174,7 @@ export default function ChefProfileCreatePage() {
     append: appendAward,
     remove: removeAward,
   } = useFieldArray({
-    control,
+    control: control as any,
     name: 'awards',
   })
 
@@ -219,28 +245,125 @@ export default function ChefProfileCreatePage() {
     },
   })
 
-  const onSubmit = async (data: ChefProfileForm) => {
-    // Upload images if new files selected
-    let avatarUrl = data.avatarUrl
-    let coverImageUrl = data.coverImageUrl
+  // Save as draft (no strict validation)
+  const handleSaveDraft = async () => {
+    const formData = watch()
+    
+    try {
+      // Upload images if new files selected (with error handling)
+      let avatarUrl = formData.avatarUrl || null
+      let coverImageUrl = formData.coverImageUrl || null
 
-    if (avatarFile && currentUser) {
-      avatarUrl = await storageService.uploadAvatar(currentUser.uid, avatarFile)
+      if (avatarFile && currentUser) {
+        try {
+          avatarUrl = await storageService.uploadAvatar(currentUser.uid, avatarFile)
+          // Clear the file after successful upload
+          setAvatarFile(null)
+        } catch (error: any) {
+          toast.error(`Failed to upload avatar: ${error.message}`)
+          // Continue saving other data even if image upload fails
+        }
+      }
+
+      if (coverFile && currentUser) {
+        try {
+          coverImageUrl = await storageService.uploadCover(currentUser.uid, coverFile)
+          // Clear the file after successful upload
+          setCoverFile(null)
+        } catch (error: any) {
+          toast.error(`Failed to upload cover image: ${error.message}`)
+          // Continue saving other data even if image upload fails
+        }
+      }
+
+      // Clean up empty strings and convert to null
+      const cleanedData: any = {
+        fullName: (formData.fullName as string)?.trim() || null,
+        chefTitle: (formData.chefTitle as string)?.trim() || null,
+        primaryLocation: (formData.primaryLocation as any)?.city && (formData.primaryLocation as any)?.country 
+          ? formData.primaryLocation 
+          : null,
+        experienceLevel: formData.experienceLevel || null,
+        cuisineFocus: (formData.cuisineFocus as string[]) || [],
+        signatureTechniques: (formData.signatureTechniques as string[]) || [],
+        cookingValues: (formData.cookingValues as string)?.trim() || null,
+        ingredientPhilosophy: (formData.ingredientPhilosophy as string)?.trim() || null,
+        sustainabilityStance: (formData.sustainabilityStance as string)?.trim() || null,
+        pastRestaurants: ((formData.pastRestaurants as string[]) || []).filter((r: string) => r.trim()),
+        certifications: ((formData.certifications as string[]) || []).filter((c: string) => c.trim()),
+        awards: ((formData.awards as string[]) || []).filter((a: string) => a.trim()),
+        introStatement: (formData.introStatement as string)?.trim() || null,
+        avatarUrl,
+        coverImageUrl,
+      }
+
+      await updateMutation.mutateAsync(cleanedData)
+    } catch (error: any) {
+      console.error('Save draft error:', error)
+      toast.error(error.message || 'Failed to save profile')
+    }
+  }
+
+  // Publish profile (with strict validation)
+  const handlePublish = async () => {
+    const formData = watch()
+    
+    // Validate with publish schema
+    const publishData = publishProfileSchema.safeParse(formData)
+    
+    if (!publishData.success) {
+      const errors = publishData.error.errors
+      const errorMessages = errors.map(e => `${e.path.join('.')}: ${e.message}`)
+      toast.error(`Please complete all required fields:\n${errorMessages.join('\n')}`, {
+        duration: 5000,
+      })
+      return
     }
 
-    if (coverFile && currentUser) {
-      coverImageUrl = await storageService.uploadCover(currentUser.uid, coverFile)
-    }
+    try {
+      // Upload images if new files selected (with error handling)
+      let avatarUrl = formData.avatarUrl || null
+      let coverImageUrl = formData.coverImageUrl || null
 
-    await updateMutation.mutateAsync({
-      ...data,
-      avatarUrl,
-      coverImageUrl,
-    })
+      if (avatarFile && currentUser) {
+        try {
+          avatarUrl = await storageService.uploadAvatar(currentUser.uid, avatarFile)
+          setAvatarFile(null)
+        } catch (error: any) {
+          toast.error(`Failed to upload avatar: ${error.message}`)
+          throw error // Don't publish if required image upload fails
+        }
+      }
 
-    if (isPublishing) {
+      if (coverFile && currentUser) {
+        try {
+          coverImageUrl = await storageService.uploadCover(currentUser.uid, coverFile)
+          setCoverFile(null)
+        } catch (error: any) {
+          toast.error(`Failed to upload cover image: ${error.message}`)
+          // Cover image is optional, so continue
+        }
+      }
+
+      // Save profile first
+      const cleanedData: any = {
+        ...publishData.data,
+        avatarUrl,
+        coverImageUrl,
+      }
+
+      await updateMutation.mutateAsync(cleanedData)
+      
+      // Then publish
       await publishMutation.mutateAsync()
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to publish profile')
     }
+  }
+
+  // Form submission handler (not used directly, but kept for form element)
+  const onSubmit = async () => {
+    // This is handled by button click handlers instead
   }
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -389,14 +512,14 @@ export default function ChefProfileCreatePage() {
             <Input
               label="City"
               placeholder="New York"
-              {...register('primaryLocation.city')}
-              error={errors.primaryLocation?.city?.message}
+              {...register('primaryLocation.city' as any)}
+              error={(errors.primaryLocation as any)?.city?.message}
             />
             <Input
               label="Country"
               placeholder="United States"
-              {...register('primaryLocation.country')}
-              error={errors.primaryLocation?.country?.message}
+              {...register('primaryLocation.country' as any)}
+              error={(errors.primaryLocation as any)?.country?.message}
             />
           </motion.div>
 
@@ -678,24 +801,21 @@ export default function ChefProfileCreatePage() {
             <Button
               type="button"
               variant="ghost"
-              onClick={() => navigate('/feed')}
+              onClick={async () => {
+                // Auto-save before leaving
+                await handleSaveDraft()
+                navigate('/feed')
+              }}
+              isLoading={updateMutation.isPending}
             >
-              Cancel
+              <Save className="h-4 w-4 mr-2" />
+              Save & Close
             </Button>
             <div className="flex gap-3">
-              <Button
-                type="submit"
-                variant="secondary"
-                onClick={() => setIsPublishing(false)}
-                isLoading={updateMutation.isPending}
-              >
-                <Save className="h-4 w-4 mr-2" />
-                Save Changes
-              </Button>
               {!isPublished && (
                 <Button
-                  type="submit"
-                  onClick={() => setIsPublishing(true)}
+                  type="button"
+                  onClick={handlePublish}
                   isLoading={updateMutation.isPending || publishMutation.isPending}
                 >
                   <Eye className="h-4 w-4 mr-2" />

@@ -514,42 +514,34 @@ export const updateChefProfile = onCall(async (request) => {
       updatedAt: admin.firestore.Timestamp.now(),
     };
 
-    // Identity
-    if (profileData.fullName !== undefined) updateData.fullName = profileData.fullName;
-    if (profileData.chefTitle !== undefined) updateData.chefTitle = profileData.chefTitle;
-    if (profileData.primaryLocation !== undefined) updateData.primaryLocation = profileData.primaryLocation;
+    // Identity - allow null values for drafts
+    if (profileData.fullName !== undefined) updateData.fullName = profileData.fullName || null;
+    if (profileData.chefTitle !== undefined) updateData.chefTitle = profileData.chefTitle || null;
+    if (profileData.primaryLocation !== undefined) {
+      updateData.primaryLocation = profileData.primaryLocation || null;
+    }
 
     // Expertise
-    if (profileData.experienceLevel !== undefined) updateData.experienceLevel = profileData.experienceLevel;
-    if (profileData.cuisineFocus !== undefined) updateData.cuisineFocus = profileData.cuisineFocus;
-    if (profileData.signatureTechniques !== undefined) updateData.signatureTechniques = profileData.signatureTechniques;
+    if (profileData.experienceLevel !== undefined) updateData.experienceLevel = profileData.experienceLevel || null;
+    if (profileData.cuisineFocus !== undefined) updateData.cuisineFocus = profileData.cuisineFocus || [];
+    if (profileData.signatureTechniques !== undefined) updateData.signatureTechniques = profileData.signatureTechniques || [];
 
-    // Philosophy
-    if (profileData.cookingValues !== undefined) updateData.cookingValues = profileData.cookingValues;
-    if (profileData.ingredientPhilosophy !== undefined) updateData.ingredientPhilosophy = profileData.ingredientPhilosophy;
-    if (profileData.sustainabilityStance !== undefined) updateData.sustainabilityStance = profileData.sustainabilityStance;
+    // Philosophy - allow null values for drafts
+    if (profileData.cookingValues !== undefined) updateData.cookingValues = profileData.cookingValues || null;
+    if (profileData.ingredientPhilosophy !== undefined) updateData.ingredientPhilosophy = profileData.ingredientPhilosophy || null;
+    if (profileData.sustainabilityStance !== undefined) updateData.sustainabilityStance = profileData.sustainabilityStance || null;
 
     // Credibility
-    if (profileData.pastRestaurants !== undefined) updateData.pastRestaurants = profileData.pastRestaurants;
-    if (profileData.certifications !== undefined) updateData.certifications = profileData.certifications;
-    if (profileData.awards !== undefined) updateData.awards = profileData.awards;
+    if (profileData.pastRestaurants !== undefined) updateData.pastRestaurants = profileData.pastRestaurants || [];
+    if (profileData.certifications !== undefined) updateData.certifications = profileData.certifications || [];
+    if (profileData.awards !== undefined) updateData.awards = profileData.awards || [];
 
-    // Presence
-    if (profileData.avatarUrl !== undefined) updateData.avatarUrl = profileData.avatarUrl;
-    if (profileData.coverImageUrl !== undefined) updateData.coverImageUrl = profileData.coverImageUrl;
-    if (profileData.introStatement !== undefined) updateData.introStatement = profileData.introStatement;
+    // Presence - allow null values for drafts
+    if (profileData.avatarUrl !== undefined) updateData.avatarUrl = profileData.avatarUrl || null;
+    if (profileData.coverImageUrl !== undefined) updateData.coverImageUrl = profileData.coverImageUrl || null;
+    if (profileData.introStatement !== undefined) updateData.introStatement = profileData.introStatement || null;
 
-    // Status can only be changed to published if profile is complete
-    if (profileData.status === "published" && existingData.status === "draft") {
-      // Validate required fields for publishing
-      if (!profileData.fullName || !profileData.chefTitle || !profileData.introStatement) {
-        throw new HttpsError(
-          "failed-precondition",
-          "Profile must have name, title, and intro statement to publish"
-        );
-      }
-      updateData.status = "published";
-    }
+    // Don't allow status change here - use publishChefProfile function instead
 
     await profileRef.update(updateData);
 
