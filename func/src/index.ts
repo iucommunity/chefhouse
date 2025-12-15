@@ -252,10 +252,23 @@ export const verifyMagicLink = onCall(async (request) => {
       emailVerified: userData.emailVerified,
     };
   } catch (error: any) {
-    logger.error("Magic link verification error", error);
+    logger.error("Magic link verification error", {
+      message: error.message,
+      stack: error.stack,
+      code: error.code,
+    });
     if (error instanceof HttpsError) {
       throw error;
     }
+    // Check if it's an index error
+    if (error.code === 9 || error.message?.includes("index")) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Database index is still building. Please try again in a few minutes."
+      );
+    }
+    // Log full error details for debugging
+    console.error("Full error:", error);
     throw new HttpsError("internal", error.message || "Verification failed");
   }
 });
