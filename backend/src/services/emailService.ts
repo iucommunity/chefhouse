@@ -10,9 +10,33 @@ interface EmailOptions {
 
 class EmailService {
   private transporter: nodemailer.Transporter | null = null
+  private initialized: boolean = false
 
-  constructor() {
-    // Initialize email transporter if credentials are provided
+  private isEmailConfigured(): boolean {
+    const hasUser = !!process.env.SMTP_USER
+    const hasPass = !!process.env.SMTP_PASS
+    const hasHost = !!process.env.SMTP_HOST
+    const isGmail = hasUser && process.env.SMTP_USER!.includes('@gmail.com')
+    
+    // Debug logging (only in development)
+    if (process.env.NODE_ENV === 'development') {
+      console.log('📧 Email Config Check:')
+      console.log(`  SMTP_USER: ${hasUser ? '✅ Set' : '❌ Missing'}`)
+      console.log(`  SMTP_PASS: ${hasPass ? '✅ Set' : '❌ Missing'}`)
+      console.log(`  SMTP_HOST: ${hasHost ? `✅ ${process.env.SMTP_HOST}` : '⚠️  Not set (will use Gmail default)'}`)
+    }
+    
+    return !!(hasUser && hasPass && (hasHost || isGmail))
+  }
+
+  private initializeTransporter(): void {
+    // Lazy initialization - check config when actually needed (after dotenv loads)
+    if (this.initialized) {
+      return
+    }
+
+    this.initialized = true
+
     if (this.isEmailConfigured()) {
       this.transporter = nodemailer.createTransport({
         host: process.env.SMTP_HOST || 'smtp.gmail.com',
@@ -24,20 +48,17 @@ class EmailService {
         },
       })
       console.log('✅ Email service configured - emails will be sent to inbox')
+      console.log(`📧 Using SMTP: ${process.env.SMTP_HOST || 'smtp.gmail.com'}`)
     } else {
       console.log('⚠️  Email not configured - verification links will be logged to console')
+      console.log('💡 To enable email, add SMTP_USER and SMTP_PASS to backend/.env')
     }
   }
 
-  private isEmailConfigured(): boolean {
-    return !!(
-      process.env.SMTP_USER &&
-      process.env.SMTP_PASS &&
-      (process.env.SMTP_HOST || process.env.SMTP_USER.includes('@gmail.com'))
-    )
-  }
-
   private async sendEmail(options: EmailOptions): Promise<void> {
+    // Initialize transporter when actually sending (ensures dotenv has loaded)
+    this.initializeTransporter()
+
     if (!this.transporter) {
       // Fallback to console logging if email is not configured
       console.log('\n' + '='.repeat(80))
