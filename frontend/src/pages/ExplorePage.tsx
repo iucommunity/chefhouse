@@ -2,6 +2,10 @@ import { useState } from 'react'
 import { Filter, MapPin } from 'lucide-react'
 import RestaurantCard from '../components/cards/RestaurantCard'
 import Button from '../components/ui/Button'
+import restaurant1 from '../assets/restaurant1.jpg'
+import restaurant2 from '../assets/restaurant2.jpg'
+import restaurant3 from '../assets/restaurant3.jpg'
+import restaurant4 from '../assets/restaurant4.jpg'
 
 export default function ExplorePage() {
   const [selectedCuisine, setSelectedCuisine] = useState<string>('all')
@@ -18,7 +22,7 @@ export default function ExplorePage() {
       rating: 4.8,
       reviewCount: 234,
       priceRange: '$$$',
-      coverImage: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800',
+      coverImage: restaurant1,
     },
     {
       id: '2',
@@ -28,7 +32,7 @@ export default function ExplorePage() {
       rating: 4.9,
       reviewCount: 456,
       priceRange: '$$$$',
-      coverImage: 'https://images.unsplash.com/photo-1579584425555-c3ce17fd4351?w=800',
+      coverImage: restaurant2,
     },
     {
       id: '3',
@@ -38,7 +42,17 @@ export default function ExplorePage() {
       rating: 4.7,
       reviewCount: 189,
       priceRange: '$$',
-      coverImage: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?w=800',
+      coverImage: restaurant3,
+    },
+    {
+      id: '4',
+      name: 'The Spice Route',
+      cuisine: ['Indian', 'Fusion'],
+      location: 'London, UK',
+      rating: 4.9,
+      reviewCount: 312,
+      priceRange: '$$$',
+      coverImage: restaurant4,
     },
   ]
 

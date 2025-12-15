@@ -1,4 +1,8 @@
 import PostCard from '../components/cards/PostCard'
+import chef1 from '../assets/chef1.jpg'
+import chef2 from '../assets/chef2.jpg'
+import restaurant1 from '../assets/restaurant1.jpg'
+import restaurant2 from '../assets/restaurant2.jpg'
 
 export default function FeedPage() {
   // Mock data - will be replaced with API call
@@ -7,11 +11,11 @@ export default function FeedPage() {
       id: '1',
       author: {
         name: 'Marco Rossi',
-        avatar: 'https://images.unsplash.com/photo-1581299894007-aaa50297cf16?w=200',
+        avatar: chef1,
         verified: true,
       },
       content: 'Just finished preparing tonight\'s special - handmade pasta with truffle cream sauce. The aroma in the kitchen is incredible! 🍝✨',
-      images: ['https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?w=800'],
+      images: [restaurant1],
       likes: 234,
       comments: 45,
       createdAt: '2h ago',
@@ -24,14 +28,11 @@ export default function FeedPage() {
       id: '2',
       author: {
         name: 'Yuki Tanaka',
-        avatar: 'https://images.unsplash.com/photo-1605497788044-5a32c7078486?w=200',
+        avatar: chef2,
         verified: true,
       },
       content: 'Fresh sashimi platter for today\'s omakase menu. Each piece is carefully selected and prepared with precision. 🍣',
-      images: [
-        'https://images.unsplash.com/photo-1579584425555-c3ce17fd4351?w=800',
-        'https://images.unsplash.com/photo-1579584425555-c3ce17fd4351?w=800',
-      ],
+      images: [restaurant2, restaurant1],
       likes: 456,
       comments: 78,
       createdAt: '5h ago',
