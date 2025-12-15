@@ -539,7 +539,10 @@ export const updateChefProfile = onCall(async (request) => {
     if (profileData.coverImageUrl !== undefined) updateData.coverImageUrl = profileData.coverImageUrl || null;
     if (profileData.introStatement !== undefined) updateData.introStatement = profileData.introStatement || null;
 
-    // Don't allow status change here - use publishChefProfile function instead
+    // Allow status to be set to draft (but not to published - use publishChefProfile for that)
+    if (profileData.status !== undefined && profileData.status === "draft") {
+      updateData.status = "draft";
+    }
 
     await profileRef.update(updateData);
 
@@ -581,10 +584,12 @@ export const publishChefProfile = onCall(async (request) => {
       );
     }
 
-    if (profileData.status !== "draft") {
+    // Allow publishing if status is draft or if status doesn't exist (new profiles)
+    const currentStatus = profileData.status || "draft";
+    if (currentStatus !== "draft") {
       throw new HttpsError(
         "failed-precondition",
-        "Only draft profiles can be published"
+        `Only draft profiles can be published. Current status: ${currentStatus}`
       );
     }
 

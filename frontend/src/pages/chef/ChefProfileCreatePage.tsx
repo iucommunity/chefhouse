@@ -295,6 +295,8 @@ export default function ChefProfileCreatePage() {
         introStatement: (formData.introStatement as string)?.trim() || null,
         avatarUrl,
         coverImageUrl,
+        // Ensure status is set to draft when saving
+        status: 'draft',
       }
 
       await updateMutation.mutateAsync(cleanedData)
@@ -345,14 +347,18 @@ export default function ChefProfileCreatePage() {
         }
       }
 
-      // Save profile first
+      // Save profile first with draft status
       const cleanedData: any = {
         ...publishData.data,
         avatarUrl,
         coverImageUrl,
+        status: 'draft', // Ensure status is draft before publishing
       }
 
       await updateMutation.mutateAsync(cleanedData)
+      
+      // Wait a moment for Firestore to update
+      await new Promise(resolve => setTimeout(resolve, 500))
       
       // Then publish
       await publishMutation.mutateAsync()
@@ -802,11 +808,16 @@ export default function ChefProfileCreatePage() {
               type="button"
               variant="ghost"
               onClick={async () => {
-                // Auto-save before leaving
-                await handleSaveDraft()
-                navigate('/feed')
+                try {
+                  // Auto-save before leaving
+                  await handleSaveDraft()
+                  navigate('/feed')
+                } catch (error) {
+                  // Error already handled in handleSaveDraft
+                }
               }}
               isLoading={updateMutation.isPending}
+              disabled={updateMutation.isPending || publishMutation.isPending}
             >
               <Save className="h-4 w-4 mr-2" />
               Save & Close
@@ -815,8 +826,15 @@ export default function ChefProfileCreatePage() {
               {!isPublished && (
                 <Button
                   type="button"
-                  onClick={handlePublish}
+                  onClick={async () => {
+                    try {
+                      await handlePublish()
+                    } catch (error) {
+                      // Error already handled in handlePublish
+                    }
+                  }}
                   isLoading={updateMutation.isPending || publishMutation.isPending}
+                  disabled={updateMutation.isPending || publishMutation.isPending}
                 >
                   <Eye className="h-4 w-4 mr-2" />
                   Publish Profile
