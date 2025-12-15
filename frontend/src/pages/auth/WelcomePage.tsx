@@ -30,11 +30,11 @@ export default function WelcomePage() {
 
             <div className="bg-white rounded-xl shadow-medium p-8 space-y-4">
               <Button
-                onClick={() => navigate('/feed')}
+                onClick={() => navigate('/chef/profile/create')}
                 className="w-full"
                 size="lg"
               >
-                Add your first story
+                Create your profile
               </Button>
               <Button
                 onClick={() => navigate('/feed')}

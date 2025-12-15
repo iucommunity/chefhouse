@@ -75,6 +75,35 @@ export const authService = {
   },
 }
 
+// Chef Profile Service
+export const chefProfileService = {
+  // Get chef profile
+  getProfile: async (chefId: string) => {
+    const getProfileFn = httpsCallable(functions, 'getChefProfile')
+    const result = await getProfileFn({ chefId })
+    return result.data as any
+  },
+
+  // Update chef profile
+  updateProfile: async (profileData: any) => {
+    const updateProfileFn = httpsCallable(functions, 'updateChefProfile')
+    return await updateProfileFn(profileData)
+  },
+
+  // Publish chef profile
+  publishProfile: async () => {
+    const publishProfileFn = httpsCallable(functions, 'publishChefProfile')
+    return await publishProfileFn({})
+  },
+
+  // Check if profile is complete
+  checkComplete: async () => {
+    const checkCompleteFn = httpsCallable(functions, 'checkChefProfileComplete')
+    const result = await checkCompleteFn({})
+    return result.data as { complete: boolean; published: boolean; hasRequiredFields: boolean }
+  },
+}
+
 // Firestore Service
 export const firestoreService = {
   // Generic get document
@@ -196,5 +225,6 @@ export default {
   auth: authService,
   firestore: firestoreService,
   storage: storageService,
+  chefProfile: chefProfileService,
 }
 

@@ -8,6 +8,7 @@ import ProfilePage from './pages/ProfilePage'
 import LoginPage from './pages/LoginPage'
 import ChefDetailPage from './pages/ChefDetailPage'
 import ExperienceDetailPage from './pages/ExperienceDetailPage'
+import ChefProfileCreatePage from './pages/chef/ChefProfileCreatePage'
 import RoleSelectionPage from './pages/auth/RoleSelectionPage'
 import AuthChoicePage from './pages/auth/AuthChoicePage'
 import ChefSignupPage from './pages/auth/ChefSignupPage'
@@ -27,6 +28,7 @@ function App() {
           <Route path="feed" element={<FeedPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
+          <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />
           <Route path="experience/:id" element={<ExperienceDetailPage />} />
         </Route>
         {/* Authentication Routes */}
@@ -40,9 +42,6 @@ function App() {
         <Route path="/auth/magic-link" element={<MagicLinkCallback />} />
         <Route path="/auth/verify-email" element={<VerifyEmailCallback />} />
         <Route path="/login" element={<LoginPage />} />
-        {/* Legacy routes for backward compatibility */}
-        <Route path="/chef/signup" element={<ChefSignupPage />} />
-        <Route path="/fan/signup" element={<FanSignupPage />} />
       </Routes>
       <Toaster 
         position="top-right"

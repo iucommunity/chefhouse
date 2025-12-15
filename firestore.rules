@@ -10,7 +10,12 @@ service cloud.firestore {
     
     // Chef Profiles
     match /chefProfiles/{profileId} {
-      allow read: if request.auth != null;
+      // Anyone can read published profiles, owners can read their own (including drafts)
+      allow read: if request.auth != null && (
+        resource.data.status == "published" || 
+        request.auth.uid == profileId
+      );
+      // Only owners can write
       allow write: if request.auth != null && request.auth.uid == profileId;
     }
     

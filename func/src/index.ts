@@ -1,6 +1,7 @@
 /**
  * Firebase Cloud Functions for ChefHouse
  * Authentication functions: register, magic link, email verification
+ * Chef Profile functions: create, update, get, publish
  */
 
 import {setGlobalOptions} from "firebase-functions/v2";
@@ -20,7 +21,7 @@ const auth = admin.auth();
 // Set global options for all functions
 setGlobalOptions({
   maxInstances: 10,
-  region: "us-central1", // Specify region for v2 functions
+  region: "us-central1",
 });
 
 // Types
@@ -37,6 +38,38 @@ interface UserData {
   emailVerificationToken?: string;
   magicLinkToken?: string;
   magicLinkExpires?: admin.firestore.Timestamp;
+}
+
+interface ChefProfileData {
+  userId: string;
+  fullName: string;
+  status: "draft" | "published" | "suspended";
+  // Identity
+  chefTitle: string | null;
+  primaryLocation: {
+    city: string;
+    country: string;
+  } | null;
+  // Expertise
+  experienceLevel: "0-2" | "3-5" | "6-10" | "10+" | null;
+  cuisineFocus: string[];
+  signatureTechniques: string[];
+  // Philosophy
+  cookingValues: string | null;
+  ingredientPhilosophy: string | null;
+  sustainabilityStance: string | null;
+  // Credibility
+  pastRestaurants: string[];
+  certifications: string[];
+  awards: string[];
+  // Presence
+  avatarUrl: string | null;
+  coverImageUrl: string | null;
+  introStatement: string | null;
+  // Metadata
+  verified: boolean;
+  createdAt: admin.firestore.Timestamp;
+  updatedAt: admin.firestore.Timestamp;
 }
 
 // Register user (creates Firebase Auth user + Firestore user doc)
@@ -94,14 +127,33 @@ export const register = onCall(async (request) => {
       await db.collection("chefProfiles").doc(userRecord.uid).set({
         userId: userRecord.uid,
         fullName: name,
-        experienceLevel: yearsExperience || null,
+        // Profile state: draft (invisible, editable) → published (discoverable) → suspended
+        status: "draft",
+        // Identity
+        chefTitle: null,
         primaryLocation: cookingLocation
           ? {
               city: cookingLocation,
               country: "",
             }
           : null,
-        cookingStyles: [],
+        // Expertise
+        experienceLevel: yearsExperience || null,
+        cuisineFocus: [],
+        signatureTechniques: [],
+        // Philosophy
+        cookingValues: null,
+        ingredientPhilosophy: null,
+        sustainabilityStance: null,
+        // Credibility
+        pastRestaurants: [],
+        certifications: [],
+        awards: [],
+        // Presence
+        avatarUrl: null,
+        coverImageUrl: null,
+        introStatement: null,
+        // Metadata
         verified: false,
         createdAt: now,
         updatedAt: now,
@@ -231,7 +283,7 @@ export const verifyMagicLink = onCall(async (request) => {
     const userDoc = userQuery.docs[0];
     const userData = userDoc.data() as UserData;
 
-    // Clear magic link token (userData used below for return)
+    // Clear magic link token
     await userDoc.ref.update({
       magicLinkToken: admin.firestore.FieldValue.delete(),
       magicLinkExpires: admin.firestore.FieldValue.delete(),
@@ -378,5 +430,225 @@ export const resendVerification = onCall(async (request) => {
       "internal",
       error.message || "Failed to resend verification"
     );
+  }
+});
+
+// ==================== CHEF PROFILE FUNCTIONS ====================
+
+// Get chef profile (public or own)
+export const getChefProfile = onCall(async (request) => {
+  try {
+    const {chefId} = request.data;
+    const callerId = request.auth?.uid;
+
+    if (!chefId) {
+      throw new HttpsError("invalid-argument", "Chef ID is required");
+    }
+
+    const profileRef = db.collection("chefProfiles").doc(chefId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      throw new HttpsError("not-found", "Chef profile not found");
+    }
+
+    const profileData = profileDoc.data() as ChefProfileData;
+
+    // If viewing own profile, return all data (including draft)
+    // If viewing others, only return published profiles
+    if (callerId === chefId) {
+      return {
+        ...profileData,
+        id: profileDoc.id,
+      };
+    }
+
+    // Only return published profiles for others
+    if (profileData.status !== "published") {
+      throw new HttpsError("not-found", "Chef profile not found");
+    }
+
+    return {
+      ...profileData,
+      id: profileDoc.id,
+    };
+  } catch (error: any) {
+    logger.error("Get chef profile error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get profile");
+  }
+});
+
+// Update chef profile (only owner can update)
+export const updateChefProfile = onCall(async (request) => {
+  try {
+    const userId = request.auth?.uid;
+    const profileData = request.data;
+
+    if (!userId) {
+      throw new HttpsError("unauthenticated", "Authentication required");
+    }
+
+    // Verify user is a chef
+    const userDoc = await db.collection("users").doc(userId).get();
+    const userData = userDoc.data() as UserData;
+
+    if (!userData || userData.role !== "chef") {
+      throw new HttpsError("permission-denied", "Only chefs can update profiles");
+    }
+
+    // Get existing profile
+    const profileRef = db.collection("chefProfiles").doc(userId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      throw new HttpsError("not-found", "Profile not found");
+    }
+
+    const existingData = profileDoc.data() as ChefProfileData;
+
+    // Prepare update data (only allow updating specific fields)
+    const updateData: Partial<ChefProfileData> = {
+      updatedAt: admin.firestore.Timestamp.now(),
+    };
+
+    // Identity
+    if (profileData.fullName !== undefined) updateData.fullName = profileData.fullName;
+    if (profileData.chefTitle !== undefined) updateData.chefTitle = profileData.chefTitle;
+    if (profileData.primaryLocation !== undefined) updateData.primaryLocation = profileData.primaryLocation;
+
+    // Expertise
+    if (profileData.experienceLevel !== undefined) updateData.experienceLevel = profileData.experienceLevel;
+    if (profileData.cuisineFocus !== undefined) updateData.cuisineFocus = profileData.cuisineFocus;
+    if (profileData.signatureTechniques !== undefined) updateData.signatureTechniques = profileData.signatureTechniques;
+
+    // Philosophy
+    if (profileData.cookingValues !== undefined) updateData.cookingValues = profileData.cookingValues;
+    if (profileData.ingredientPhilosophy !== undefined) updateData.ingredientPhilosophy = profileData.ingredientPhilosophy;
+    if (profileData.sustainabilityStance !== undefined) updateData.sustainabilityStance = profileData.sustainabilityStance;
+
+    // Credibility
+    if (profileData.pastRestaurants !== undefined) updateData.pastRestaurants = profileData.pastRestaurants;
+    if (profileData.certifications !== undefined) updateData.certifications = profileData.certifications;
+    if (profileData.awards !== undefined) updateData.awards = profileData.awards;
+
+    // Presence
+    if (profileData.avatarUrl !== undefined) updateData.avatarUrl = profileData.avatarUrl;
+    if (profileData.coverImageUrl !== undefined) updateData.coverImageUrl = profileData.coverImageUrl;
+    if (profileData.introStatement !== undefined) updateData.introStatement = profileData.introStatement;
+
+    // Status can only be changed to published if profile is complete
+    if (profileData.status === "published" && existingData.status === "draft") {
+      // Validate required fields for publishing
+      if (!profileData.fullName || !profileData.chefTitle || !profileData.introStatement) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Profile must have name, title, and intro statement to publish"
+        );
+      }
+      updateData.status = "published";
+    }
+
+    await profileRef.update(updateData);
+
+    logger.info(`Chef profile updated: ${userId}`);
+
+    return {message: "Profile updated successfully"};
+  } catch (error: any) {
+    logger.error("Update chef profile error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to update profile");
+  }
+});
+
+// Publish chef profile (draft → published)
+export const publishChefProfile = onCall(async (request) => {
+  try {
+    const userId = request.auth?.uid;
+
+    if (!userId) {
+      throw new HttpsError("unauthenticated", "Authentication required");
+    }
+
+    const profileRef = db.collection("chefProfiles").doc(userId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      throw new HttpsError("not-found", "Profile not found");
+    }
+
+    const profileData = profileDoc.data() as ChefProfileData;
+
+    // Validate required fields
+    if (!profileData.fullName || !profileData.chefTitle || !profileData.introStatement) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Profile must have name, title, and intro statement to publish"
+      );
+    }
+
+    if (profileData.status !== "draft") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Only draft profiles can be published"
+      );
+    }
+
+    await profileRef.update({
+      status: "published",
+      updatedAt: admin.firestore.Timestamp.now(),
+    });
+
+    logger.info(`Chef profile published: ${userId}`);
+
+    return {message: "Profile published successfully"};
+  } catch (error: any) {
+    logger.error("Publish chef profile error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to publish profile");
+  }
+});
+
+// Check if chef profile is complete (for blocking experiences)
+export const checkChefProfileComplete = onCall(async (request) => {
+  try {
+    const userId = request.auth?.uid;
+
+    if (!userId) {
+      throw new HttpsError("unauthenticated", "Authentication required");
+    }
+
+    const profileRef = db.collection("chefProfiles").doc(userId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      return {complete: false, published: false, reason: "Profile not found"};
+    }
+
+    const profileData = profileDoc.data() as ChefProfileData;
+
+    const isPublished = profileData.status === "published";
+    const hasRequiredFields =
+      !!profileData.fullName &&
+      !!profileData.chefTitle &&
+      !!profileData.introStatement;
+
+    return {
+      complete: isPublished && hasRequiredFields,
+      published: isPublished,
+      hasRequiredFields,
+    };
+  } catch (error: any) {
+    logger.error("Check profile complete error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to check profile");
   }
 });
