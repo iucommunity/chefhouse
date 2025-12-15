@@ -30,19 +30,38 @@ PORT=5000
 MONGODB_URI=mongodb://localhost:27017/chefhouse
 JWT_SECRET=your-super-secret-jwt-key-change-this-in-production
 JWT_EXPIRE=7d
+FRONTEND_URL=http://localhost:5173
+
+# Email Configuration (Optional - for sending real emails)
+# If not configured, emails will be logged to console
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-app-password
+
+# Optional: Image APIs
 UNSPLASH_ACCESS_KEY=your-unsplash-access-key
 PEXELS_API_KEY=your-pexels-api-key
 CLOUDINARY_CLOUD_NAME=your-cloudinary-cloud-name
 CLOUDINARY_API_KEY=your-cloudinary-api-key
 CLOUDINARY_API_SECRET=your-cloudinary-api-secret
 REDIS_URL=redis://localhost:6379
-FRONTEND_URL=http://localhost:5173
 ```
 
 **To get API keys:**
 - **Unsplash**: Sign up at https://unsplash.com/developers (free tier: 50 requests/hour)
 - **Pexels**: Sign up at https://www.pexels.com/api/ (free tier: 200 requests/hour)
 - **Cloudinary**: Sign up at https://cloudinary.com/ (free tier available)
+
+**To configure email (Gmail example):**
+1. Enable 2-Step Verification on your Google Account
+2. Go to https://myaccount.google.com/apppasswords
+3. Create an App Password for "Mail"
+4. Use your Gmail address for `SMTP_USER` and the App Password for `SMTP_PASS`
+5. If using a different email provider, update `SMTP_HOST` and `SMTP_PORT` accordingly
+
+**Note:** If email is not configured, verification links will be logged to the console (development mode).
 
 #### Frontend (`frontend/.env`)
 

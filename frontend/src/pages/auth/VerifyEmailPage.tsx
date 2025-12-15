@@ -70,6 +70,7 @@ export default function VerifyEmailPage() {
           </div>
 
           <div className="bg-white rounded-xl shadow-medium p-8 space-y-4">
+
             <Button
               onClick={handleResend}
               variant="secondary"

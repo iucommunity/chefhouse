@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -21,6 +21,7 @@ type FanSignupForm = z.infer<typeof fanSignupSchema>
 export default function FanSignupPage() {
   const navigate = useNavigate()
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [userExists, setUserExists] = useState(false)
 
   const { register, handleSubmit, formState: { errors } } = useForm<FanSignupForm>({
     resolver: zodResolver(fanSignupSchema),
@@ -30,8 +31,7 @@ export default function FanSignupPage() {
     mutationFn: async (data: FanSignupForm) => {
       const response = await api.post('/auth/register', {
         ...data,
-        role: 'user',
-        username: data.email.split('@')[0], // Generate username from email
+        role: 'fan',
       })
       return response.data
     },
@@ -40,7 +40,15 @@ export default function FanSignupPage() {
       navigate('/auth/verify', { state: { email: data.email || '' } })
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.message || 'Signup failed')
+      const errorMessage = error.response?.data?.message || 'Signup failed'
+      
+      // Check if user already exists
+      if (errorMessage.includes('already exists') || errorMessage.includes('User already exists')) {
+        setUserExists(true)
+        toast.error('An account with this email already exists')
+      } else {
+        toast.error(errorMessage)
+      }
     },
   })
 
@@ -65,6 +73,26 @@ export default function FanSignupPage() {
           </div>
 
           <div className="bg-white rounded-xl shadow-medium p-8">
+            {/* User Exists Message */}
+            {userExists && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="mb-6 p-4 bg-primary-50 border border-primary-200 rounded-lg"
+              >
+                <p className="text-sm text-gray-700 mb-3">
+                  An account with this email already exists. Would you like to sign in instead?
+                </p>
+                <Button
+                  onClick={() => navigate('/login')}
+                  className="w-full"
+                  size="sm"
+                >
+                  Sign In
+                </Button>
+              </motion.div>
+            )}
+
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
               <Input
                 label="Full name"
@@ -77,7 +105,14 @@ export default function FanSignupPage() {
                 label="Email address"
                 type="email"
                 placeholder="you@example.com"
-                {...register('email')}
+                {...register('email', {
+                  onChange: () => {
+                    // Reset user exists state when email changes
+                    if (userExists) {
+                      setUserExists(false)
+                    }
+                  }
+                })}
                 error={errors.email?.message}
               />
 
@@ -105,6 +140,15 @@ export default function FanSignupPage() {
                 Continue
               </Button>
             </form>
+
+            <div className="mt-6 pt-6 border-t border-gray-200 text-center">
+              <p className="text-sm text-gray-600">
+                Already have an account?{' '}
+                <Link to="/login" className="text-primary-500 hover:underline font-medium">
+                  Sign in
+                </Link>
+              </p>
+            </div>
           </div>
         </motion.div>
       </div>

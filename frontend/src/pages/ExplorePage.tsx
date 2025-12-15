@@ -5,7 +5,6 @@ import Button from '../components/ui/Button'
 import restaurant1 from '../assets/restaurant1.jpg'
 import restaurant2 from '../assets/restaurant2.jpg'
 import restaurant3 from '../assets/restaurant3.jpg'
-import restaurant4 from '../assets/restaurant4.jpg'
 
 export default function ExplorePage() {
   const [selectedCuisine, setSelectedCuisine] = useState<string>('all')
@@ -43,17 +42,7 @@ export default function ExplorePage() {
       reviewCount: 189,
       priceRange: '$$',
       coverImage: restaurant3,
-    },
-    {
-      id: '4',
-      name: 'The Spice Route',
-      cuisine: ['Indian', 'Fusion'],
-      location: 'London, UK',
-      rating: 4.9,
-      reviewCount: 312,
-      priceRange: '$$$',
-      coverImage: restaurant4,
-    },
+    }
   ]
 
   return (

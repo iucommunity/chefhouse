@@ -1,5 +1,5 @@
 // Email service for sending verification and magic link emails
-// For MVP, we'll use console logging. In production, integrate with SendGrid, Nodemailer, etc.
+import nodemailer from 'nodemailer'
 
 interface EmailOptions {
   to: string
@@ -9,6 +9,78 @@ interface EmailOptions {
 }
 
 class EmailService {
+  private transporter: nodemailer.Transporter | null = null
+
+  constructor() {
+    // Initialize email transporter if credentials are provided
+    if (this.isEmailConfigured()) {
+      this.transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || 'smtp.gmail.com',
+        port: parseInt(process.env.SMTP_PORT || '587'),
+        secure: process.env.SMTP_SECURE === 'true', // true for 465, false for other ports
+        auth: {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS, // For Gmail, use App Password
+        },
+      })
+      console.log('✅ Email service configured - emails will be sent to inbox')
+    } else {
+      console.log('⚠️  Email not configured - verification links will be logged to console')
+    }
+  }
+
+  private isEmailConfigured(): boolean {
+    return !!(
+      process.env.SMTP_USER &&
+      process.env.SMTP_PASS &&
+      (process.env.SMTP_HOST || process.env.SMTP_USER.includes('@gmail.com'))
+    )
+  }
+
+  private async sendEmail(options: EmailOptions): Promise<void> {
+    if (!this.transporter) {
+      // Fallback to console logging if email is not configured
+      console.log('\n' + '='.repeat(80))
+      console.log('📧 EMAIL (Not Configured - Development Mode)')
+      console.log('='.repeat(80))
+      console.log(`To: ${options.to}`)
+      console.log(`Subject: ${options.subject}`)
+      console.log('\n📝 Email Content:')
+      console.log(options.text || options.html.replace(/<[^>]*>/g, ''))
+      console.log('\n' + '='.repeat(80))
+      console.log('⚠️  To send real emails, configure SMTP settings in .env file')
+      console.log('📖 See SETUP.md for instructions')
+      console.log('='.repeat(80) + '\n')
+      return
+    }
+
+    try {
+      const mailOptions = {
+        from: `ChefHouse <${process.env.SMTP_USER}>`,
+        to: options.to,
+        subject: options.subject,
+        html: options.html,
+        text: options.text || options.html.replace(/<[^>]*>/g, ''), // Strip HTML for text version
+      }
+
+      const info = await this.transporter.sendMail(mailOptions)
+      console.log('✅ Email sent successfully:', info.messageId)
+      console.log(`📧 Sent to: ${options.to}`)
+    } catch (error: any) {
+      console.error('❌ Failed to send email:', error.message)
+      // Fallback to console logging on error
+      console.log('\n' + '='.repeat(80))
+      console.log('📧 EMAIL (Failed to Send - Showing in Console)')
+      console.log('='.repeat(80))
+      console.log(`To: ${options.to}`)
+      console.log(`Subject: ${options.subject}`)
+      console.log('\n📝 Email Content:')
+      console.log(options.text || options.html.replace(/<[^>]*>/g, ''))
+      console.log('\n' + '='.repeat(80) + '\n')
+      throw error
+    }
+  }
+
   async sendVerificationEmail(email: string, token: string): Promise<void> {
     const verificationUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/auth/verify-email?token=${token}`
     
@@ -32,16 +104,8 @@ class EmailService {
       text: `Verify your ChefHouse account: ${verificationUrl}`,
     }
 
-    // For MVP: Log to console
-    // In production: Use SendGrid, Nodemailer, AWS SES, etc.
-    console.log('📧 Verification Email:', {
-      to: email,
-      subject: emailContent.subject,
-      url: verificationUrl,
-    })
-
-    // TODO: Integrate with actual email service
-    // await this.sendEmail(emailContent)
+    // Send email (will use SMTP if configured, otherwise console)
+    await this.sendEmail(emailContent)
   }
 
   async sendMagicLink(email: string, token: string): Promise<void> {
@@ -67,25 +131,9 @@ class EmailService {
       text: `Sign in to ChefHouse: ${magicLinkUrl}`,
     }
 
-    // For MVP: Log to console
-    console.log('📧 Magic Link Email:', {
-      to: email,
-      subject: emailContent.subject,
-      url: magicLinkUrl,
-    })
-
-    // TODO: Integrate with actual email service
-    // await this.sendEmail(emailContent)
-  }
-
-  // Placeholder for actual email sending
-  private async sendEmail(options: EmailOptions): Promise<void> {
-    // Integrate with SendGrid, Nodemailer, AWS SES, etc.
-    // Example with Nodemailer:
-    // const transporter = nodemailer.createTransport({...})
-    // await transporter.sendMail(options)
+    // Send email (will use SMTP if configured, otherwise console)
+    await this.sendEmail(emailContent)
   }
 }
 
 export default new EmailService()
-
