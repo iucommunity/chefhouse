@@ -10,6 +10,8 @@ coverage/
 build/
 dist/
 *.log
+*.jpg
+*.png
 
 # Environment variables
 .env
