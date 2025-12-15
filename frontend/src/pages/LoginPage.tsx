@@ -1,79 +1,96 @@
-import { Link } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { motion } from 'framer-motion'
+import { useMutation } from '@tanstack/react-query'
+import { Mail } from 'lucide-react'
+import { api } from '../services/api'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
+import toast from 'react-hot-toast'
 
 const loginSchema = z.object({
   email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
 })
 
 type LoginForm = z.infer<typeof loginSchema>
 
 export default function LoginPage() {
+  const navigate = useNavigate()
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
   })
 
-  const onSubmit = (data: LoginForm) => {
-    console.log(data)
-    // Handle login
+  const loginMutation = useMutation({
+    mutationFn: async (data: LoginForm) => {
+      const response = await api.post('/auth/magic-link', { email: data.email })
+      return response.data
+    },
+    onSuccess: (data) => {
+      toast.success('Check your email for the secure link')
+      navigate('/auth/verify', { state: { email: data.email || '' } })
+    },
+    onError: (error: any) => {
+      toast.error(error.response?.data?.message || 'Failed to send login link')
+    },
+  })
+
+  const onSubmit = async (data: LoginForm) => {
+    setIsSubmitting(true)
+    loginMutation.mutate(data)
+    setIsSubmitting(false)
   }
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-heading font-bold text-gray-900 mb-2">
-            Welcome Back
-          </h1>
-          <p className="text-gray-600">Sign in to your ChefHouse account</p>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-medium p-8">
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-            <Input
-              label="Email"
-              type="email"
-              placeholder="you@example.com"
-              {...register('email')}
-              error={errors.email?.message}
-            />
-
-            <Input
-              label="Password"
-              type="password"
-              placeholder="••••••••"
-              {...register('password')}
-              error={errors.password?.message}
-            />
-
-            <div className="flex items-center justify-between">
-              <label className="flex items-center">
-                <input type="checkbox" className="rounded border-gray-300 text-primary-500" />
-                <span className="ml-2 text-sm text-gray-600">Remember me</span>
-              </label>
-              <a href="#" className="text-sm text-primary-500 hover:underline">
-                Forgot password?
-              </a>
-            </div>
-
-            <Button type="submit" className="w-full" size="lg">
-              Sign In
-            </Button>
-          </form>
-
-          <div className="mt-6 text-center">
-            <p className="text-sm text-gray-600">
-              Don't have an account?{' '}
-              <Link to="/fan/signup" className="text-primary-500 hover:underline font-medium">
-                Sign up
-              </Link>
-            </p>
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+        >
+          <div className="text-center mb-8">
+            <h1 className="text-4xl font-heading font-bold text-gray-900 mb-2">
+              Welcome back.
+            </h1>
+            <p className="text-gray-600">Continue where you left off.</p>
           </div>
-        </div>
+
+          <div className="bg-white rounded-xl shadow-medium p-8">
+            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+              <Input
+                label="Email address"
+                type="email"
+                placeholder="you@example.com"
+                {...register('email')}
+                error={errors.email?.message}
+              />
+
+              <Button
+                type="submit"
+                className="w-full flex items-center justify-center gap-3"
+                size="lg"
+                isLoading={isSubmitting}
+              >
+                <Mail className="h-5 w-5" />
+                Send me a secure link
+              </Button>
+            </form>
+
+            <div className="mt-6 text-center">
+              <p className="text-sm text-gray-600">
+                New to ChefHouse?{' '}
+                <Link to="/auth/role" className="text-primary-500 hover:underline font-medium">
+                  Get started
+                </Link>
+              </p>
+            </div>
+          </div>
+        </motion.div>
       </div>
     </div>
   )

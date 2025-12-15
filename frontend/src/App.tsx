@@ -6,10 +6,16 @@ import ExplorePage from './pages/ExplorePage'
 import FeedPage from './pages/FeedPage'
 import ProfilePage from './pages/ProfilePage'
 import LoginPage from './pages/LoginPage'
-import ChefSignupPage from './pages/ChefSignupPage'
-import FanSignupPage from './pages/FanSignupPage'
 import ChefDetailPage from './pages/ChefDetailPage'
 import ExperienceDetailPage from './pages/ExperienceDetailPage'
+import RoleSelectionPage from './pages/auth/RoleSelectionPage'
+import AuthChoicePage from './pages/auth/AuthChoicePage'
+import ChefSignupPage from './pages/auth/ChefSignupPage'
+import FanSignupPage from './pages/auth/FanSignupPage'
+import VerifyEmailPage from './pages/auth/VerifyEmailPage'
+import WelcomePage from './pages/auth/WelcomePage'
+import MagicLinkCallback from './pages/auth/MagicLinkCallback'
+import VerifyEmailCallback from './pages/auth/VerifyEmailCallback'
 
 function App() {
   return (
@@ -23,7 +29,18 @@ function App() {
           <Route path="chef/:id" element={<ChefDetailPage />} />
           <Route path="experience/:id" element={<ExperienceDetailPage />} />
         </Route>
+        {/* Authentication Routes */}
+        <Route path="/auth/role" element={<RoleSelectionPage />} />
+        <Route path="/auth/chef" element={<AuthChoicePage />} />
+        <Route path="/auth/fan" element={<AuthChoicePage />} />
+        <Route path="/auth/chef/signup" element={<ChefSignupPage />} />
+        <Route path="/auth/fan/signup" element={<FanSignupPage />} />
+        <Route path="/auth/verify" element={<VerifyEmailPage />} />
+        <Route path="/auth/welcome" element={<WelcomePage />} />
+        <Route path="/auth/magic-link" element={<MagicLinkCallback />} />
+        <Route path="/auth/verify-email" element={<VerifyEmailCallback />} />
         <Route path="/login" element={<LoginPage />} />
+        {/* Legacy routes for backward compatibility */}
         <Route path="/chef/signup" element={<ChefSignupPage />} />
         <Route path="/fan/signup" element={<FanSignupPage />} />
       </Routes>

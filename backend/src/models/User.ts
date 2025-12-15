@@ -22,6 +22,10 @@ export interface IUser extends Document {
   followers: mongoose.Types.ObjectId[]
   following: mongoose.Types.ObjectId[]
   isVerified: boolean
+  emailVerified: boolean
+  emailVerificationToken?: string
+  magicLinkToken?: string
+  magicLinkExpires?: Date
   createdAt: Date
   updatedAt: Date
   comparePassword(candidatePassword: string): Promise<boolean>
@@ -45,7 +49,7 @@ const UserSchema = new Schema<IUser>(
     },
     password: {
       type: String,
-      required: [true, 'Password is required'],
+      required: false, // Optional for magic link flow
       minlength: [6, 'Password must be at least 6 characters'],
       select: false, // Don't return password by default
     },
@@ -90,6 +94,19 @@ const UserSchema = new Schema<IUser>(
     isVerified: {
       type: Boolean,
       default: false,
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+    emailVerificationToken: {
+      type: String,
+    },
+    magicLinkToken: {
+      type: String,
+    },
+    magicLinkExpires: {
+      type: Date,
     },
   },
   {

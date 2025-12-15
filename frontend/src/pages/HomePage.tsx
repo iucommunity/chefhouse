@@ -206,7 +206,12 @@ export default function HomePage() {
               Join thousands of food lovers discovering amazing restaurants and connecting with talented chefs
             </p>
             <div className="flex gap-4 justify-center">
-              <Button variant="secondary" size="lg" className="bg-white text-primary-500 hover:bg-gray-100">
+              <Button 
+                variant="secondary" 
+                size="lg" 
+                className="bg-white text-primary-500 hover:bg-gray-100"
+                onClick={() => window.location.href = '/auth/role'}
+              >
                 Get Started
               </Button>
               <Button variant="ghost" size="lg" className="text-white border-white hover:bg-white/10">

@@ -1,0 +1,114 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
+import { motion } from 'framer-motion'
+import { useMutation } from '@tanstack/react-query'
+import { api } from '../../services/api'
+import Button from '../../components/ui/Button'
+import Input from '../../components/ui/Input'
+import toast from 'react-hot-toast'
+
+const fanSignupSchema = z.object({
+  name: z.string().min(2, 'Name must be at least 2 characters'),
+  email: z.string().email('Invalid email address'),
+  purpose: z.string().optional(),
+})
+
+type FanSignupForm = z.infer<typeof fanSignupSchema>
+
+export default function FanSignupPage() {
+  const navigate = useNavigate()
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const { register, handleSubmit, formState: { errors } } = useForm<FanSignupForm>({
+    resolver: zodResolver(fanSignupSchema),
+  })
+
+  const signupMutation = useMutation({
+    mutationFn: async (data: FanSignupForm) => {
+      const response = await api.post('/auth/register', {
+        ...data,
+        role: 'user',
+        username: data.email.split('@')[0], // Generate username from email
+      })
+      return response.data
+    },
+    onSuccess: (data) => {
+      toast.success('Check your email for verification link')
+      navigate('/auth/verify', { state: { email: data.email || '' } })
+    },
+    onError: (error: any) => {
+      toast.error(error.response?.data?.message || 'Signup failed')
+    },
+  })
+
+  const onSubmit = async (data: FanSignupForm) => {
+    setIsSubmitting(true)
+    signupMutation.mutate(data)
+    setIsSubmitting(false)
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-md">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+        >
+          <div className="text-center mb-8">
+            <h1 className="text-4xl font-heading font-bold text-gray-900 mb-2">
+              Welcome to ChefHouse
+            </h1>
+          </div>
+
+          <div className="bg-white rounded-xl shadow-medium p-8">
+            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+              <Input
+                label="Full name"
+                placeholder="Your name"
+                {...register('name')}
+                error={errors.name?.message}
+              />
+
+              <Input
+                label="Email address"
+                type="email"
+                placeholder="you@example.com"
+                {...register('email')}
+                error={errors.email?.message}
+              />
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  What brings you here?
+                </label>
+                <select
+                  {...register('purpose')}
+                  className="input"
+                >
+                  <option value="">Select...</option>
+                  <option value="learn">Learn from chefs</option>
+                  <option value="support">Support chefs</option>
+                  <option value="discover">Discover experiences</option>
+                </select>
+              </div>
+
+              <Button
+                type="submit"
+                className="w-full"
+                size="lg"
+                isLoading={isSubmitting}
+              >
+                Continue
+              </Button>
+            </form>
+          </div>
+        </motion.div>
+      </div>
+    </div>
+  )
+}
+
