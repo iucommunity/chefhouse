@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { motion } from 'framer-motion'
 import { useMutation } from '@tanstack/react-query'
 import { Mail } from 'lucide-react'
-import { api } from '../services/api'
+import { authService } from '../services/firebase'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import toast from 'react-hot-toast'
@@ -27,15 +27,15 @@ export default function LoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: async (data: LoginForm) => {
-      const response = await api.post('/auth/magic-link', { email: data.email })
-      return response.data
+      const result = await authService.sendMagicLink(data.email)
+      return result.data as { email: string; message: string }
     },
     onSuccess: (data) => {
       toast.success('Check your email for the secure link')
       navigate('/auth/verify', { state: { email: data.email || '' } })
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.message || 'Failed to send login link')
+      toast.error(error.message || 'Failed to send login link')
     },
   })
 

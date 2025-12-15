@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Mail, ArrowLeft } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
-import { api } from '../../services/api'
+import { authService } from '../../services/firebase'
 import Button from '../../components/ui/Button'
 import toast from 'react-hot-toast'
 
@@ -18,8 +18,8 @@ export default function VerifyEmailPage() {
       if (!email) {
         throw new Error('Email is required')
       }
-      const response = await api.post('/auth/resend-verification', { email })
-      return response.data
+      const result = await authService.resendVerification(email)
+      return result.data as { message: string }
     },
     onSuccess: () => {
       toast.success('Verification link sent!')
@@ -35,7 +35,7 @@ export default function VerifyEmailPage() {
       }, 1000)
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.message || 'Failed to resend')
+      toast.error(error.message || 'Failed to resend')
     },
   })
 

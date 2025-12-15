@@ -1,0 +1,200 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  orderBy,
+  limit,
+  Timestamp,
+  QueryConstraint,
+  DocumentData,
+} from 'firebase/firestore'
+import { httpsCallable } from 'firebase/functions'
+import { signInWithCustomToken, User as FirebaseUser } from 'firebase/auth'
+import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
+import { db, auth, storage, functions } from '../config/firebase'
+
+// Auth Functions
+export const authService = {
+  // Register user
+  register: async (data: {
+    email: string
+    name: string
+    role?: 'chef' | 'fan'
+    cookingLocation?: string
+    yearsExperience?: string
+    purpose?: string
+  }) => {
+    const registerFn = httpsCallable(functions, 'register')
+    return await registerFn(data)
+  },
+
+  // Send magic link
+  sendMagicLink: async (email: string) => {
+    const sendMagicLinkFn = httpsCallable(functions, 'sendMagicLinkEmail')
+    return await sendMagicLinkFn({ email })
+  },
+
+  // Verify magic link token
+  verifyMagicLink: async (token: string) => {
+    const verifyMagicLinkFn = httpsCallable(functions, 'verifyMagicLink')
+    const result = await verifyMagicLinkFn({ token })
+    const data = result.data as { customToken: string; userId: string; email: string; role: string; emailVerified: boolean }
+    
+    // Sign in with custom token
+    const userCredential = await signInWithCustomToken(auth, data.customToken)
+    return {
+      user: userCredential.user,
+      userData: data,
+    }
+  },
+
+  // Verify email token
+  verifyEmail: async (token: string) => {
+    const verifyEmailFn = httpsCallable(functions, 'verifyEmail')
+    const result = await verifyEmailFn({ token })
+    const data = result.data as { customToken: string; userId: string; email: string; role: string; emailVerified: boolean }
+    
+    // Sign in with custom token
+    const userCredential = await signInWithCustomToken(auth, data.customToken)
+    return {
+      user: userCredential.user,
+      userData: data,
+    }
+  },
+
+  // Resend verification email
+  resendVerification: async (email: string) => {
+    const resendVerificationFn = httpsCallable(functions, 'resendVerification')
+    return await resendVerificationFn({ email })
+  },
+}
+
+// Firestore Service
+export const firestoreService = {
+  // Generic get document
+  getDoc: async <T>(collectionName: string, docId: string): Promise<T | null> => {
+    const docRef = doc(db, collectionName, docId)
+    const docSnap = await getDoc(docRef)
+    if (docSnap.exists()) {
+      return { id: docSnap.id, ...docSnap.data() } as T
+    }
+    return null
+  },
+
+  // Generic get collection
+  getCollection: async <T>(
+    collectionName: string,
+    ...queryConstraints: QueryConstraint[]
+  ): Promise<T[]> => {
+    const collectionRef = collection(db, collectionName)
+    const q = query(collectionRef, ...queryConstraints)
+    const querySnapshot = await getDocs(q)
+    return querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() } as T))
+  },
+
+  // Generic set document
+  setDoc: async (collectionName: string, docId: string, data: DocumentData) => {
+    const docRef = doc(db, collectionName, docId)
+    await setDoc(docRef, {
+      ...data,
+      updatedAt: Timestamp.now(),
+    })
+  },
+
+  // Generic update document
+  updateDoc: async (collectionName: string, docId: string, data: Partial<DocumentData>) => {
+    const docRef = doc(db, collectionName, docId)
+    await updateDoc(docRef, {
+      ...data,
+      updatedAt: Timestamp.now(),
+    })
+  },
+
+  // Generic delete document
+  deleteDoc: async (collectionName: string, docId: string) => {
+    const docRef = doc(db, collectionName, docId)
+    await deleteDoc(docRef)
+  },
+
+  // User operations
+  getUser: async (userId: string) => {
+    return firestoreService.getDoc('users', userId)
+  },
+
+  // Chef Profile operations
+  getChefProfile: async (userId: string) => {
+    const profiles = await firestoreService.getCollection('chefProfiles', where('userId', '==', userId), limit(1))
+    return profiles[0] || null
+  },
+
+  // Fan Profile operations
+  getFanProfile: async (userId: string) => {
+    const profiles = await firestoreService.getCollection('fanProfiles', where('userId', '==', userId), limit(1))
+    return profiles[0] || null
+  },
+
+  // Post operations
+  getPosts: async (authorId?: string, limitCount: number = 20) => {
+    const constraints: QueryConstraint[] = [orderBy('createdAt', 'desc'), limit(limitCount)]
+    if (authorId) {
+      constraints.unshift(where('authorId', '==', authorId))
+    }
+    return firestoreService.getCollection('posts', ...constraints)
+  },
+
+  // Experience operations
+  getExperiences: async (chefId?: string, limitCount: number = 20) => {
+    const constraints: QueryConstraint[] = [orderBy('startTime', 'asc'), limit(limitCount)]
+    if (chefId) {
+      constraints.unshift(where('chefId', '==', chefId))
+    }
+    return firestoreService.getCollection('experiences', ...constraints)
+  },
+}
+
+// Storage Service
+export const storageService = {
+  // Upload file
+  uploadFile: async (path: string, file: File): Promise<string> => {
+    const storageRef = ref(storage, path)
+    await uploadBytes(storageRef, file)
+    return await getDownloadURL(storageRef)
+  },
+
+  // Delete file
+  deleteFile: async (path: string): Promise<void> => {
+    const storageRef = ref(storage, path)
+    await deleteObject(storageRef)
+  },
+
+  // Upload avatar
+  uploadAvatar: async (userId: string, file: File): Promise<string> => {
+    const path = `avatars/${userId}/${Date.now()}_${file.name}`
+    return storageService.uploadFile(path, file)
+  },
+
+  // Upload cover image
+  uploadCover: async (userId: string, file: File): Promise<string> => {
+    const path = `covers/${userId}/${Date.now()}_${file.name}`
+    return storageService.uploadFile(path, file)
+  },
+
+  // Upload post media
+  uploadPostMedia: async (postId: string, file: File): Promise<string> => {
+    const path = `posts/${postId}/${Date.now()}_${file.name}`
+    return storageService.uploadFile(path, file)
+  },
+}
+
+export default {
+  auth: authService,
+  firestore: firestoreService,
+  storage: storageService,
+}
+

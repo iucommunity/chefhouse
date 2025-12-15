@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { motion } from 'framer-motion'
 import { useMutation } from '@tanstack/react-query'
-import { api } from '../../services/api'
+import { authService } from '../../services/firebase'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
 import toast from 'react-hot-toast'
@@ -31,23 +31,26 @@ export default function ChefSignupPage() {
 
   const signupMutation = useMutation({
     mutationFn: async (data: ChefSignupForm) => {
-      const response = await api.post('/auth/register', {
-        ...data,
+      const result = await authService.register({
+        email: data.email,
+        name: data.name,
         role: 'chef',
+        cookingLocation: data.cookingLocation,
+        yearsExperience: data.yearsExperience,
       })
-      return response.data
+      return result.data as { email: string; role: string; message: string }
     },
     onSuccess: (data) => {
       toast.success('Check your email for verification link')
       navigate('/auth/verify', { state: { email: data.email || '' } })
     },
     onError: (error: any) => {
-      const errorMessage = error.response?.data?.message || 'Signup failed'
+      const errorMessage = error.message || 'Signup failed'
       
       // Check if user already exists
-      if (errorMessage.includes('already exists') || errorMessage.includes('User already exists')) {
+      if (errorMessage.includes('already exists') || errorMessage.includes('already-exists')) {
         setUserExists(true)
-        setExistingEmail(error.response?.config?.data ? JSON.parse(error.response.config.data).email : '')
+        setExistingEmail('')
         toast.error('An account with this email already exists')
       } else {
         toast.error(errorMessage)

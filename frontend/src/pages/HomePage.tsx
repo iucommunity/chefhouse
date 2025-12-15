@@ -5,7 +5,7 @@ import { Search, TrendingUp, Star, ChefHat, Sparkles } from 'lucide-react'
 import Button from '../components/ui/Button'
 import RestaurantCard from '../components/cards/RestaurantCard'
 import ChefCard from '../components/cards/ChefCard'
-import { api } from '../services/api'
+// API calls now use Firebase services directly
 
 // Import local images
 import hero1 from '../assets/hero1.jpg'

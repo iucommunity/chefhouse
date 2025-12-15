@@ -1,20 +1,20 @@
 {
   "name": "chefhouse",
   "version": "1.0.0",
-  "description": "Professional Restaurant Social App - MERN Stack",
+  "description": "Professional Restaurant Social App - Firebase & React",
   "private": true,
   "workspaces": [
     "frontend",
-    "backend"
+    "functions"
   ],
   "scripts": {
-    "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:backend\"",
+    "dev": "npm run dev:frontend",
     "dev:frontend": "cd frontend && npm run dev",
-    "dev:backend": "cd backend && npm run dev",
-    "build": "npm run build:frontend && npm run build:backend",
+    "dev:functions": "cd functions && npm run serve",
+    "build": "npm run build:frontend",
     "build:frontend": "cd frontend && npm run build",
-    "build:backend": "cd backend && npm run build",
-    "install:all": "npm install && cd frontend && npm install && cd ../backend && npm install"
+    "build:functions": "cd functions && npm run build",
+    "install:all": "npm install && cd frontend && npm install && cd functions && npm install"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

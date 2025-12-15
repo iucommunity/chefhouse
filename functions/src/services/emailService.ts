@@ -1,5 +1,5 @@
-// Email service for sending verification and magic link emails
-import nodemailer from 'nodemailer'
+import * as nodemailer from 'nodemailer'
+import * as functions from 'firebase-functions'
 
 interface EmailOptions {
   to: string
@@ -12,55 +12,39 @@ class EmailService {
   private transporter: nodemailer.Transporter | null = null
   private initialized: boolean = false
 
-  private isEmailConfigured(): boolean {
-    const hasUser = !!process.env.SMTP_USER
-    const hasPass = !!process.env.SMTP_PASS
-    const hasHost = !!process.env.SMTP_HOST
-    const isGmail = hasUser && process.env.SMTP_USER!.includes('@gmail.com')
-    
-    // Debug logging (only in development)
-    if (process.env.NODE_ENV === 'development') {
-      console.log('📧 Email Config Check:')
-      console.log(`  SMTP_USER: ${hasUser ? '✅ Set' : '❌ Missing'}`)
-      console.log(`  SMTP_PASS: ${hasPass ? '✅ Set' : '❌ Missing'}`)
-      console.log(`  SMTP_HOST: ${hasHost ? `✅ ${process.env.SMTP_HOST}` : '⚠️  Not set (will use Gmail default)'}`)
-    }
-    
-    return !!(hasUser && hasPass && (hasHost || isGmail))
-  }
-
   private initializeTransporter(): void {
-    // Lazy initialization - check config when actually needed (after dotenv loads)
     if (this.initialized) {
       return
     }
 
     this.initialized = true
 
-    if (this.isEmailConfigured()) {
+    const smtpUser = functions.config().smtp?.user
+    const smtpPass = functions.config().smtp?.pass
+    const smtpHost = functions.config().smtp?.host || 'smtp.gmail.com'
+    const smtpPort = parseInt(functions.config().smtp?.port || '587', 10)
+    const smtpSecure = functions.config().smtp?.secure === 'true'
+
+    if (smtpUser && smtpPass) {
       this.transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST || 'smtp.gmail.com',
-        port: parseInt(process.env.SMTP_PORT || '587'),
-        secure: process.env.SMTP_SECURE === 'true', // true for 465, false for other ports
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpSecure,
         auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS, // For Gmail, use App Password
+          user: smtpUser,
+          pass: smtpPass,
         },
       })
-      console.log('✅ Email service configured - emails will be sent to inbox')
-      console.log(`📧 Using SMTP: ${process.env.SMTP_HOST || 'smtp.gmail.com'}`)
+      console.log('✅ Email service configured')
     } else {
-      console.log('⚠️  Email not configured - verification links will be logged to console')
-      console.log('💡 To enable email, add SMTP_USER and SMTP_PASS to backend/.env')
+      console.warn('⚠️  Email not configured - emails will be logged to console')
     }
   }
 
   private async sendEmail(options: EmailOptions): Promise<void> {
-    // Initialize transporter when actually sending (ensures dotenv has loaded)
     this.initializeTransporter()
 
     if (!this.transporter) {
-      // Fallback to console logging if email is not configured
       console.log('\n' + '='.repeat(80))
       console.log('📧 EMAIL (Not Configured - Development Mode)')
       console.log('='.repeat(80))
@@ -68,20 +52,18 @@ class EmailService {
       console.log(`Subject: ${options.subject}`)
       console.log('\n📝 Email Content:')
       console.log(options.text || options.html.replace(/<[^>]*>/g, ''))
-      console.log('\n' + '='.repeat(80))
-      console.log('⚠️  To send real emails, configure SMTP settings in .env file')
-      console.log('📖 See SETUP.md for instructions')
-      console.log('='.repeat(80) + '\n')
+      console.log('\n' + '='.repeat(80) + '\n')
       return
     }
 
     try {
+      const smtpUser = functions.config().smtp?.user || 'noreply@chefhouse.com'
       const mailOptions = {
-        from: `ChefHouse <${process.env.SMTP_USER}>`,
+        from: `ChefHouse <${smtpUser}>`,
         to: options.to,
         subject: options.subject,
         html: options.html,
-        text: options.text || options.html.replace(/<[^>]*>/g, ''), // Strip HTML for text version
+        text: options.text || options.html.replace(/<[^>]*>/g, ''),
       }
 
       const info = await this.transporter.sendMail(mailOptions)
@@ -89,22 +71,14 @@ class EmailService {
       console.log(`📧 Sent to: ${options.to}`)
     } catch (error: any) {
       console.error('❌ Failed to send email:', error.message)
-      // Fallback to console logging on error
-      console.log('\n' + '='.repeat(80))
-      console.log('📧 EMAIL (Failed to Send - Showing in Console)')
-      console.log('='.repeat(80))
-      console.log(`To: ${options.to}`)
-      console.log(`Subject: ${options.subject}`)
-      console.log('\n📝 Email Content:')
-      console.log(options.text || options.html.replace(/<[^>]*>/g, ''))
-      console.log('\n' + '='.repeat(80) + '\n')
       throw error
     }
   }
 
-  async sendVerificationEmail(email: string, token: string): Promise<void> {
-    const verificationUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/auth/verify-email?token=${token}`
-    
+  async sendVerificationEmail(email: string, token: string, userId: string): Promise<void> {
+    const frontendUrl = functions.config().app?.frontend_url || 'http://localhost:5173'
+    const verificationUrl = `${frontendUrl}/auth/verify-email?token=${token}`
+
     const emailContent: EmailOptions = {
       to: email,
       subject: 'Verify your ChefHouse account',
@@ -125,13 +99,13 @@ class EmailService {
       text: `Verify your ChefHouse account: ${verificationUrl}`,
     }
 
-    // Send email (will use SMTP if configured, otherwise console)
     await this.sendEmail(emailContent)
   }
 
-  async sendMagicLink(email: string, token: string): Promise<void> {
-    const magicLinkUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/auth/magic-link?token=${token}`
-    
+  async sendMagicLink(email: string, token: string, userId: string): Promise<void> {
+    const frontendUrl = functions.config().app?.frontend_url || 'http://localhost:5173'
+    const magicLinkUrl = `${frontendUrl}/auth/magic-link?token=${token}`
+
     const emailContent: EmailOptions = {
       to: email,
       subject: 'Your ChefHouse secure login link',
@@ -152,9 +126,13 @@ class EmailService {
       text: `Sign in to ChefHouse: ${magicLinkUrl}`,
     }
 
-    // Send email (will use SMTP if configured, otherwise console)
     await this.sendEmail(emailContent)
   }
 }
 
-export default new EmailService()
+export const emailService = new EmailService()
+export const sendVerificationEmail = (email: string, token: string, userId: string) =>
+  emailService.sendVerificationEmail(email, token, userId)
+export const sendMagicLink = (email: string, token: string, userId: string) =>
+  emailService.sendMagicLink(email, token, userId)
+

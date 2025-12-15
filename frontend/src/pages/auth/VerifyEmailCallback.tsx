@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
-import { api } from '../../services/api'
+import { authService } from '../../services/firebase'
 import toast from 'react-hot-toast'
 
 export default function VerifyEmailCallback() {
@@ -11,21 +11,26 @@ export default function VerifyEmailCallback() {
 
   const verifyMutation = useMutation({
     mutationFn: async (token: string) => {
-      const response = await api.post('/auth/verify-email', { token })
-      return response.data
+      const result = await authService.verifyEmail(token)
+      return result
     },
     onSuccess: (data) => {
-      // Store token
-      localStorage.setItem('token', data.token)
-      localStorage.setItem('user', JSON.stringify(data.user))
+      // User is already signed in via Firebase Auth
+      // Store user data
+      localStorage.setItem('user', JSON.stringify({
+        id: data.userData.userId,
+        email: data.userData.email,
+        role: data.userData.role,
+        emailVerified: data.userData.emailVerified,
+      }))
       
       toast.success('Email verified! Welcome to ChefHouse')
       
       // Navigate to welcome screen
-      navigate('/auth/welcome', { state: { role: data.user.role } })
+      navigate('/auth/welcome', { state: { role: data.userData.role } })
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.message || 'Invalid or expired verification link')
+      toast.error(error.message || 'Invalid or expired verification link')
       navigate('/login')
     },
   })
