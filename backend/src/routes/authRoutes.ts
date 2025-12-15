@@ -68,7 +68,7 @@ router.post(
       // Send verification email
       await emailService.sendVerificationEmail(email, verificationToken)
 
-      res.status(201).json({
+      return res.status(201).json({
         message: 'Verification email sent',
         email: user.email,
         role: user.role,
@@ -77,7 +77,7 @@ router.post(
       if (error.code === 11000) {
         return res.status(400).json({ message: 'User already exists' })
       }
-      res.status(500).json({ message: error.message || 'Registration failed' })
+      return res.status(500).json({ message: error.message || 'Registration failed' })
     }
   }
 )
@@ -118,12 +118,12 @@ router.post(
       // Send magic link email
       await emailService.sendMagicLink(email, magicLinkToken)
 
-      res.json({ 
+      return res.json({ 
         message: 'Login link sent to your email',
         email 
       })
     } catch (error: any) {
-      res.status(500).json({ message: error.message || 'Failed to send magic link' })
+      return res.status(500).json({ message: error.message || 'Failed to send magic link' })
     }
   }
 )
@@ -163,15 +163,13 @@ router.post(
 
       // Generate JWT token
       const jwtSecret = process.env.JWT_SECRET || 'secret'
-      const expiresIn = process.env.JWT_EXPIRE || '7d'
-      const signOptions: SignOptions = { expiresIn }
       const jwtToken = jwt.sign(
         { id: user._id.toString() },
         jwtSecret,
-        signOptions
+        { expiresIn: process.env.JWT_EXPIRE || '7d' } as SignOptions
       )
 
-      res.json({
+      return res.json({
         token: jwtToken,
         user: {
           id: user._id,
@@ -182,7 +180,7 @@ router.post(
         },
       })
     } catch (error: any) {
-      res.status(500).json({ message: error.message || 'Verification failed' })
+      return res.status(500).json({ message: error.message || 'Verification failed' })
     }
   }
 )
@@ -221,10 +219,10 @@ router.post(
       const jwtToken = jwt.sign(
         { id: user._id.toString() },
         jwtSecret,
-        { expiresIn: process.env.JWT_EXPIRE || '7d' }
+        { expiresIn: process.env.JWT_EXPIRE || '7d' } as SignOptions
       )
 
-      res.json({
+      return res.json({
         token: jwtToken,
         user: {
           id: user._id,
@@ -235,7 +233,7 @@ router.post(
         },
       })
     } catch (error: any) {
-      res.status(500).json({ message: error.message || 'Verification failed' })
+      return res.status(500).json({ message: error.message || 'Verification failed' })
     }
   }
 )
@@ -273,9 +271,9 @@ router.post(
       // Send verification email
       await emailService.sendVerificationEmail(email, verificationToken)
 
-      res.json({ message: 'Verification email sent' })
+      return res.json({ message: 'Verification email sent' })
     } catch (error: any) {
-      res.status(500).json({ message: error.message || 'Failed to resend verification' })
+      return res.status(500).json({ message: error.message || 'Failed to resend verification' })
     }
   }
 )
@@ -300,7 +298,7 @@ router.post(
         useMagicLink: true
       })
     } catch (error: any) {
-      res.status(500).json({ message: error.message || 'Login failed' })
+      return res.status(500).json({ message: error.message || 'Login failed' })
     }
   }
 )
