@@ -1,8 +1,8 @@
-import express from 'express'
+import express, { Request, Response } from 'express'
 import { body, validationResult } from 'express-validator'
-import jwt from 'jsonwebtoken'
+import jwt, { SignOptions } from 'jsonwebtoken'
 import crypto from 'crypto'
-import User from '../models/User.js'
+import { User, ChefProfile, FanProfile } from '../models/index.js'
 import emailService from '../services/emailService.js'
 
 const router = express.Router()
@@ -14,14 +14,14 @@ router.post(
     body('email').isEmail().normalizeEmail(),
     body('name').notEmpty().trim(),
   ],
-  async (req, res) => {
+  async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req)
       if (!errors.isEmpty()) {
         return res.status(400).json({ errors: errors.array() })
       }
 
-      const { email, name, role = 'user', cookingLocation, yearsExperience, purpose } = req.body
+      const { email, name, role = 'fan', cookingLocation, yearsExperience, purpose } = req.body
 
       // Check if user exists
       const existingUser = await User.findOne({ email })
@@ -30,21 +30,40 @@ router.post(
         return res.status(400).json({ message: 'User already exists. Please sign in instead.' })
       }
 
-      // Generate username from email
-      const username = email.split('@')[0] + Math.floor(Math.random() * 1000)
-
       // Generate verification token
       const verificationToken = crypto.randomBytes(32).toString('hex')
 
-      // Create user (no password for magic link flow)
+      // Create user (auth + identity root only)
       const user = await User.create({
         email,
-        username,
-        name,
-        role: role === 'chef' ? 'chef' : 'user',
+        role: role === 'chef' ? 'chef' : 'fan',
         emailVerificationToken: verificationToken,
         emailVerified: false,
+        status: 'active',
+        authProvider: 'email',
+        onboardingCompleted: false,
       })
+
+      // Create profile based on role
+      if (role === 'chef') {
+        await ChefProfile.create({
+          userId: user._id,
+          fullName: name,
+          experienceLevel: yearsExperience,
+          primaryLocation: cookingLocation ? {
+            city: cookingLocation,
+            country: '', // Can be updated later
+          } : undefined,
+          cookingStyles: [],
+          verified: false,
+        })
+      } else {
+        await FanProfile.create({
+          userId: user._id,
+          fullName: name,
+          preferences: purpose ? [purpose] : [],
+        })
+      }
 
       // Send verification email
       await emailService.sendVerificationEmail(email, verificationToken)
@@ -52,6 +71,7 @@ router.post(
       res.status(201).json({
         message: 'Verification email sent',
         email: user.email,
+        role: user.role,
       })
     } catch (error: any) {
       if (error.code === 11000) {
@@ -68,7 +88,7 @@ router.post(
   [
     body('email').isEmail().normalizeEmail(),
   ],
-  async (req, res) => {
+  async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req)
       if (!errors.isEmpty()) {
@@ -114,7 +134,7 @@ router.post(
   [
     body('token').notEmpty(),
   ],
-  async (req, res) => {
+  async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req)
       if (!errors.isEmpty()) {
@@ -137,11 +157,18 @@ router.post(
       user.magicLinkExpires = undefined
       await user.save()
 
+      // Update last login
+      user.lastLoginAt = new Date()
+      await user.save()
+
       // Generate JWT token
+      const jwtSecret = process.env.JWT_SECRET || 'secret'
+      const expiresIn = process.env.JWT_EXPIRE || '7d'
+      const signOptions: SignOptions = { expiresIn }
       const jwtToken = jwt.sign(
-        { id: user._id },
-        process.env.JWT_SECRET || 'secret',
-        { expiresIn: process.env.JWT_EXPIRE || '7d' }
+        { id: user._id.toString() },
+        jwtSecret,
+        signOptions
       )
 
       res.json({
@@ -149,10 +176,9 @@ router.post(
         user: {
           id: user._id,
           email: user.email,
-          username: user.username,
-          name: user.name,
           role: user.role,
           emailVerified: user.emailVerified,
+          status: user.status,
         },
       })
     } catch (error: any) {
@@ -167,7 +193,7 @@ router.post(
   [
     body('token').notEmpty(),
   ],
-  async (req, res) => {
+  async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req)
       if (!errors.isEmpty()) {
@@ -187,12 +213,14 @@ router.post(
       // Mark email as verified
       user.emailVerified = true
       user.emailVerificationToken = undefined
+      user.lastLoginAt = new Date()
       await user.save()
 
       // Generate JWT token
+      const jwtSecret = process.env.JWT_SECRET || 'secret'
       const jwtToken = jwt.sign(
-        { id: user._id },
-        process.env.JWT_SECRET || 'secret',
+        { id: user._id.toString() },
+        jwtSecret,
         { expiresIn: process.env.JWT_EXPIRE || '7d' }
       )
 
@@ -201,10 +229,9 @@ router.post(
         user: {
           id: user._id,
           email: user.email,
-          username: user.username,
-          name: user.name,
           role: user.role,
           emailVerified: user.emailVerified,
+          status: user.status,
         },
       })
     } catch (error: any) {
@@ -219,7 +246,7 @@ router.post(
   [
     body('email').isEmail().normalizeEmail(),
   ],
-  async (req, res) => {
+  async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req)
       if (!errors.isEmpty()) {
@@ -253,43 +280,24 @@ router.post(
   }
 )
 
-// Legacy password login (for backward compatibility)
+// Legacy password login - DEPRECATED (use magic link instead)
+// Kept for backward compatibility but password auth is no longer supported
 router.post(
   '/login',
   [
     body('email').isEmail().normalizeEmail(),
-    body('password').notEmpty(),
   ],
-  async (req, res) => {
+  async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req)
       if (!errors.isEmpty()) {
         return res.status(400).json({ errors: errors.array() })
       }
 
-      const { email, password } = req.body
-
-      const user = await User.findOne({ email }).select('+password')
-
-      if (!user || !user.password || !(await user.comparePassword(password))) {
-        return res.status(401).json({ message: 'Invalid credentials' })
-      }
-
-      const token = jwt.sign(
-        { id: user._id },
-        process.env.JWT_SECRET || 'secret',
-        { expiresIn: process.env.JWT_EXPIRE || '7d' }
-      )
-
-      res.json({
-        token,
-        user: {
-          id: user._id,
-          email: user.email,
-          username: user.username,
-          name: user.name,
-          role: user.role,
-        },
+      // Redirect to magic link flow
+      return res.status(400).json({ 
+        message: 'Password login is no longer supported. Please use magic link authentication.',
+        useMagicLink: true
       })
     } catch (error: any) {
       res.status(500).json({ message: error.message || 'Login failed' })

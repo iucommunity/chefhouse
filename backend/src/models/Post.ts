@@ -1,69 +1,43 @@
 import mongoose, { Schema, Document } from 'mongoose'
 
+/**
+ * Posts Collection
+ * CHEF CONTENT
+ */
 export interface IPost extends Document {
-  author: mongoose.Types.ObjectId
-  chef?: mongoose.Types.ObjectId
-  restaurant?: mongoose.Types.ObjectId
-  type: 'review' | 'story' | 'recipe' | 'experience'
+  authorId: mongoose.Types.ObjectId // chef userId
+  type: 'story' | 'announcement'
   content: string
-  images: string[]
-  videos: string[]
-  rating?: number
-  tags: string[]
-  likes: mongoose.Types.ObjectId[]
-  comments: mongoose.Types.ObjectId[]
-  shares: number
+  mediaUrls: string[]
+  visibility: 'public' | 'followers'
   createdAt: Date
   updatedAt: Date
 }
 
 const PostSchema = new Schema<IPost>(
   {
-    author: {
+    authorId: {
       type: Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-    },
-    chef: {
-      type: Schema.Types.ObjectId,
-      ref: 'Chef',
-    },
-    restaurant: {
-      type: Schema.Types.ObjectId,
-      ref: 'Restaurant',
+      index: true,
     },
     type: {
       type: String,
-      enum: ['review', 'story', 'recipe', 'experience'],
-      default: 'experience',
+      enum: ['story', 'announcement'],
+      required: true,
     },
     content: {
       type: String,
       required: [true, 'Content is required'],
     },
-    images: [{
+    mediaUrls: [{
       type: String,
     }],
-    videos: [{
+    visibility: {
       type: String,
-    }],
-    rating: {
-      type: Number,
-      min: 1,
-      max: 5,
-    },
-    tags: [String],
-    likes: [{
-      type: Schema.Types.ObjectId,
-      ref: 'User',
-    }],
-    comments: [{
-      type: Schema.Types.ObjectId,
-      ref: 'Comment',
-    }],
-    shares: {
-      type: Number,
-      default: 0,
+      enum: ['public', 'followers'],
+      default: 'public',
     },
   },
   {
@@ -72,10 +46,8 @@ const PostSchema = new Schema<IPost>(
 )
 
 // Indexes
-PostSchema.index({ author: 1, createdAt: -1 })
-PostSchema.index({ restaurant: 1, createdAt: -1 })
-PostSchema.index({ createdAt: -1 })
-PostSchema.index({ tags: 1 })
+PostSchema.index({ authorId: 1, createdAt: -1 })
+PostSchema.index({ visibility: 1, createdAt: -1 })
+PostSchema.index({ type: 1, createdAt: -1 })
 
 export default mongoose.model<IPost>('Post', PostSchema)
-

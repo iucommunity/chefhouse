@@ -1,37 +1,24 @@
 import mongoose, { Schema, Document } from 'mongoose'
 
+/**
+ * Restaurants Collection
+ * Organization entity
+ * No login credentials here
+ */
 export interface IRestaurant extends Document {
   name: string
-  slug: string
-  owner: mongoose.Types.ObjectId
-  chefs: mongoose.Types.ObjectId[]
   description: string
-  images: string[]
-  coverImage?: string
-  logo?: string
-  cuisine: string[]
-  location: {
-    address: string
+  address: {
+    street: string
     city: string
     country: string
-    coordinates?: [number, number] // [longitude, latitude]
   }
-  contact: {
-    phone?: string
-    email?: string
-    website?: string
+  location: {
+    type: 'Point'
+    coordinates: [number, number] // [longitude, latitude]
   }
-  hours: {
-    [key: string]: {
-      open: string
-      close: string
-      closed: boolean
-    }
-  }
-  priceRange: '$' | '$$' | '$$$' | '$$$$'
-  features: string[]
-  rating: number
-  reviewCount: number
+  capacity: number
+  photos: string[]
   verified: boolean
   createdAt: Date
   updatedAt: Date
@@ -44,39 +31,12 @@ const RestaurantSchema = new Schema<IRestaurant>(
       required: [true, 'Restaurant name is required'],
       trim: true,
     },
-    slug: {
-      type: String,
-      required: true,
-      unique: true,
-      lowercase: true,
-    },
-    owner: {
-      type: Schema.Types.ObjectId,
-      ref: 'User',
-      required: true,
-    },
-    chefs: [{
-      type: Schema.Types.ObjectId,
-      ref: 'Chef',
-    }],
     description: {
       type: String,
       required: [true, 'Description is required'],
     },
-    images: [{
-      type: String,
-    }],
-    coverImage: {
-      type: String,
-    },
-    logo: {
-      type: String,
-    },
-    cuisine: [{
-      type: String,
-    }],
-    location: {
-      address: {
+    address: {
+      street: {
         type: String,
         required: true,
       },
@@ -88,40 +48,32 @@ const RestaurantSchema = new Schema<IRestaurant>(
         type: String,
         required: true,
       },
+    },
+    location: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        default: 'Point',
+      },
       coordinates: {
         type: [Number],
-        index: '2dsphere',
+        required: true,
+        validate: {
+          validator: function (v: number[]) {
+            return v.length === 2 && v[0] >= -180 && v[0] <= 180 && v[1] >= -90 && v[1] <= 90
+          },
+          message: 'Coordinates must be [longitude, latitude]',
+        },
       },
     },
-    contact: {
-      phone: String,
-      email: String,
-      website: String,
-    },
-    hours: {
-      type: Map,
-      of: {
-        open: String,
-        close: String,
-        closed: Boolean,
-      },
-    },
-    priceRange: {
-      type: String,
-      enum: ['$', '$$', '$$$', '$$$$'],
+    capacity: {
+      type: Number,
       required: true,
+      min: [1, 'Capacity must be at least 1'],
     },
-    features: [String],
-    rating: {
-      type: Number,
-      default: 0,
-      min: 0,
-      max: 5,
-    },
-    reviewCount: {
-      type: Number,
-      default: 0,
-    },
+    photos: [{
+      type: String,
+    }],
     verified: {
       type: Boolean,
       default: false,
@@ -133,21 +85,8 @@ const RestaurantSchema = new Schema<IRestaurant>(
 )
 
 // Indexes
-RestaurantSchema.index({ slug: 1 }, { unique: true })
-RestaurantSchema.index({ 'location.coordinates': '2dsphere' })
-RestaurantSchema.index({ cuisine: 1, rating: -1 })
-RestaurantSchema.index({ verified: 1, rating: -1 })
-
-// Generate slug before saving
-RestaurantSchema.pre('save', function (next) {
-  if (this.isModified('name') && !this.slug) {
-    this.slug = this.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '')
-  }
-  next()
-})
+RestaurantSchema.index({ location: '2dsphere' })
+RestaurantSchema.index({ verified: 1 })
+RestaurantSchema.index({ 'address.city': 1, 'address.country': 1 })
 
 export default mongoose.model<IRestaurant>('Restaurant', RestaurantSchema)
-
