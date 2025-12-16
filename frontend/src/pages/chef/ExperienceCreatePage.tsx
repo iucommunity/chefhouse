@@ -7,13 +7,10 @@ import { motion } from 'framer-motion'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { 
   Sparkles, 
-  Upload, 
   X, 
   Save,
   Eye,
   Calendar,
-  Clock,
-  MapPin,
   Users,
   DollarSign,
   BookOpen,
@@ -44,7 +41,7 @@ const draftExperienceSchema = z.object({
     zipCode: z.string().optional(),
   }).optional(),
   maxGuests: z.number().min(1).max(100).optional(),
-  minGuests: z.number().min(1).optional(),
+  minGuests: z.number().min(0).optional(),
   isInviteOnly: z.boolean().optional(),
   price: z.number().min(0).optional(),
   currency: z.string().optional(),
@@ -72,7 +69,7 @@ const publishExperienceSchema = z.object({
     zipCode: z.string().optional(),
   }).optional(),
   maxGuests: z.number().min(1, 'Maximum guests must be at least 1').max(100, 'Maximum guests cannot exceed 100'),
-  minGuests: z.number().min(1).optional(),
+  minGuests: z.number().min(0).optional(),
   isInviteOnly: z.boolean(),
   price: z.number().min(0),
   currency: z.string().min(1, 'Currency is required'),
@@ -83,7 +80,6 @@ const publishExperienceSchema = z.object({
 })
 
 type DraftExperienceForm = z.infer<typeof draftExperienceSchema>
-type PublishExperienceForm = z.infer<typeof publishExperienceSchema>
 
 export default function ExperienceCreatePage() {
   const navigate = useNavigate()
@@ -142,7 +138,21 @@ export default function ExperienceCreatePage() {
   // Load existing experience data
   useEffect(() => {
     if (existingExperience) {
-      const startDate = existingExperience.startDate?.toDate()
+      // Handle Firestore Timestamp - it comes as an object with seconds/nanoseconds
+      let startDate: Date | null = null
+      if (existingExperience.startDate) {
+        if (typeof existingExperience.startDate === 'object' && 'seconds' in existingExperience.startDate) {
+          // Firestore Timestamp object
+          const timestamp = existingExperience.startDate as { seconds: number; nanoseconds?: number }
+          startDate = new Date(timestamp.seconds * 1000 + (timestamp.nanoseconds || 0) / 1000000)
+        } else if (existingExperience.startDate.toDate && typeof existingExperience.startDate.toDate === 'function') {
+          // Firestore Timestamp with toDate method
+          startDate = existingExperience.startDate.toDate()
+        } else if (existingExperience.startDate instanceof Date) {
+          startDate = existingExperience.startDate
+        }
+      }
+      
       setValue('title', existingExperience.title || '')
       setValue('purposeStatement', existingExperience.purposeStatement || '')
       setValue('category', existingExperience.category || 'dinner')
@@ -153,7 +163,7 @@ export default function ExperienceCreatePage() {
       setValue('locationType', existingExperience.locationType || 'chef_provided')
       setValue('address', existingExperience.address || {})
       setValue('maxGuests', existingExperience.maxGuests || 10)
-      setValue('minGuests', existingExperience.minGuests)
+      setValue('minGuests', existingExperience.minGuests || undefined)
       setValue('isInviteOnly', existingExperience.isInviteOnly || false)
       setValue('price', existingExperience.price || 0)
       setValue('currency', existingExperience.currency || 'USD')
@@ -175,7 +185,10 @@ export default function ExperienceCreatePage() {
     },
     onSuccess: (data) => {
       toast.success('Experience created! You can now publish it.')
-      navigate(`/chef/experience/edit?id=${data.id}`)
+      // Update URL to edit mode
+      navigate(`/chef/experience/edit?id=${data.id}`, { replace: true })
+      // Refetch the experience
+      window.location.reload()
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to create experience')
@@ -203,7 +216,9 @@ export default function ExperienceCreatePage() {
     onSuccess: () => {
       toast.success('Experience published! It\'s now visible to guests.')
       // Refetch experience to update status
-      window.location.reload()
+      if (experienceId) {
+        window.location.reload()
+      }
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to publish experience')
@@ -267,12 +282,12 @@ export default function ExperienceCreatePage() {
         purposeStatement: (formData.purposeStatement as string)?.trim() || null,
         category: formData.category || 'dinner',
         skillLevel: formData.skillLevel || 'all',
-        startDate: startDate || (existingExperience?.startDate || null),
+        startDate: startDate || null,
         duration: formData.duration || 120,
         locationType: formData.locationType || 'chef_provided',
         address: formData.address || null,
         maxGuests: formData.maxGuests || 10,
-        minGuests: formData.minGuests || null,
+        minGuests: formData.minGuests || 0, // Default to 0 if not provided
         isInviteOnly: formData.isInviteOnly || false,
         price: formData.price || 0,
         currency: formData.currency || 'USD',
@@ -286,7 +301,11 @@ export default function ExperienceCreatePage() {
       if (isEditMode && experienceId) {
         await updateMutation.mutateAsync({ experienceId, data: cleanedData })
       } else {
-        await createMutation.mutateAsync(cleanedData)
+        const created = await createMutation.mutateAsync(cleanedData)
+        // Update URL to edit mode after creation
+        if (created?.id) {
+          navigate(`/chef/experience/edit?id=${created.id}`, { replace: true })
+        }
       }
     } catch (error: any) {
       console.error('Save draft error:', error)
@@ -341,14 +360,15 @@ export default function ExperienceCreatePage() {
         ...publishData.data,
         startDate,
         imageUrl,
+        minGuests: publishData.data.minGuests || 0, // Default to 0 if not provided
       }
 
       if (isEditMode && experienceId) {
-        // Update first, then publish
+        // Update first, then publish/republish
         await updateMutation.mutateAsync({ experienceId, data: cleanedData })
         // Wait a moment for Firestore to update
         await new Promise(resolve => setTimeout(resolve, 500))
-        // Then publish
+        // Then publish/republish (works for both draft and published)
         await publishMutation.mutateAsync(experienceId)
       } else {
         // Create and publish
@@ -649,13 +669,14 @@ export default function ExperienceCreatePage() {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Minimum Guests (optional)
+                    Minimum Guests <span className="text-gray-500 text-xs">(optional, defaults to 0)</span>
                   </label>
                   <input
                     type="number"
                     {...register('minGuests', { valueAsNumber: true })}
-                    min={1}
+                    min={0}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                    placeholder="0"
                   />
                 </div>
               </div>
@@ -734,6 +755,7 @@ export default function ExperienceCreatePage() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Description <span className="text-red-500">*</span>
+                  <span className="text-gray-500 text-xs ml-2">(Minimum 50 characters)</span>
                 </label>
                 <textarea
                   {...register('description')}
@@ -741,15 +763,23 @@ export default function ExperienceCreatePage() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                   placeholder="Describe the experience in detail. What will happen? What can guests expect?"
                 />
-                {errors.description && (
-                  <p className="mt-1 text-sm text-red-600">{errors.description.message}</p>
-                )}
+                <div className="flex items-center justify-between mt-1">
+                  {errors.description && (
+                    <p className="text-sm text-red-600">{errors.description.message}</p>
+                  )}
+                  <p className={`text-xs ml-auto ${
+                    (watch('description')?.length || 0) < 50 ? 'text-gray-500' : 'text-green-600'
+                  }`}>
+                    {(watch('description')?.length || 0)} / 50 characters
+                  </p>
+                </div>
               </div>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   <Lightbulb className="h-4 w-4 inline mr-1" />
                   What Makes It Unique <span className="text-red-500">*</span>
+                  <span className="text-gray-500 text-xs ml-2">(Minimum 20 characters)</span>
                 </label>
                 <textarea
                   {...register('whatMakesItUnique')}
@@ -757,14 +787,22 @@ export default function ExperienceCreatePage() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                   placeholder="What sets this experience apart from others?"
                 />
-                {errors.whatMakesItUnique && (
-                  <p className="mt-1 text-sm text-red-600">{errors.whatMakesItUnique.message}</p>
-                )}
+                <div className="flex items-center justify-between mt-1">
+                  {errors.whatMakesItUnique && (
+                    <p className="text-sm text-red-600">{errors.whatMakesItUnique.message}</p>
+                  )}
+                  <p className={`text-xs ml-auto ${
+                    (watch('whatMakesItUnique')?.length || 0) < 20 ? 'text-gray-500' : 'text-green-600'
+                  }`}>
+                    {(watch('whatMakesItUnique')?.length || 0)} / 20 characters
+                  </p>
+                </div>
               </div>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   What Guests Will Learn <span className="text-red-500">*</span>
+                  <span className="text-gray-500 text-xs ml-2">(Minimum 20 characters)</span>
                 </label>
                 <textarea
                   {...register('whatGuestsWillLearn')}
@@ -772,9 +810,16 @@ export default function ExperienceCreatePage() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                   placeholder="What skills, knowledge, or insights will guests gain?"
                 />
-                {errors.whatGuestsWillLearn && (
-                  <p className="mt-1 text-sm text-red-600">{errors.whatGuestsWillLearn.message}</p>
-                )}
+                <div className="flex items-center justify-between mt-1">
+                  {errors.whatGuestsWillLearn && (
+                    <p className="text-sm text-red-600">{errors.whatGuestsWillLearn.message}</p>
+                  )}
+                  <p className={`text-xs ml-auto ${
+                    (watch('whatGuestsWillLearn')?.length || 0) < 20 ? 'text-gray-500' : 'text-green-600'
+                  }`}>
+                    {(watch('whatGuestsWillLearn')?.length || 0)} / 20 characters
+                  </p>
+                </div>
               </div>
             </motion.div>
 
@@ -791,9 +836,11 @@ export default function ExperienceCreatePage() {
                 onClick={async () => {
                   try {
                     await handleSaveDraft()
-                    navigate('/feed')
+                    // Navigate to profile page to see all experiences
+                    navigate('/profile')
                   } catch (error) {
-                    // Error already handled
+                    // Error already handled in handleSaveDraft
+                    // Don't navigate if save failed
                   }
                 }}
                 isLoading={isSaving}

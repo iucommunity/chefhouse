@@ -1001,11 +1001,12 @@ export const publishExperience = onCall(async (request) => {
       );
     }
 
-    // Only allow publishing draft experiences
-    if (experienceData.status !== "draft") {
+    // Allow publishing if status is draft or published (for republishing)
+    const currentStatus = experienceData.status || "draft";
+    if (currentStatus !== "draft" && currentStatus !== "published") {
       throw new HttpsError(
         "failed-precondition",
-        `Only draft experiences can be published. Current status: ${experienceData.status}`
+        `Only draft or published experiences can be republished. Current status: ${currentStatus}`
       );
     }
 
