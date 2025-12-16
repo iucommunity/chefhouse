@@ -138,25 +138,58 @@ export default function ExperienceCreatePage() {
   // Load existing experience data
   useEffect(() => {
     if (existingExperience) {
-      // Handle Firestore Timestamp - it comes as an object with seconds/nanoseconds
+      // Handle Firestore Timestamp - it comes as an object with seconds/nanoseconds when serialized
       let startDate: Date | null = null
       if (existingExperience.startDate) {
         try {
-          if (typeof existingExperience.startDate === 'object' && 'seconds' in existingExperience.startDate) {
-            // Firestore Timestamp object
-            const timestamp = existingExperience.startDate as { seconds: number; nanoseconds?: number }
-            startDate = new Date(timestamp.seconds * 1000 + (timestamp.nanoseconds || 0) / 1000000)
-          } else if (existingExperience.startDate.toDate && typeof existingExperience.startDate.toDate === 'function') {
-            // Firestore Timestamp with toDate method
-            startDate = existingExperience.startDate.toDate()
-          } else if (existingExperience.startDate instanceof Date) {
-            startDate = existingExperience.startDate
-          } else if (typeof existingExperience.startDate === 'string') {
+          const dateValue = existingExperience.startDate
+          
+          // Check for serialized Firestore Timestamp (from Cloud Functions)
+          // Backend now returns { seconds, nanoseconds } format
+          if (typeof dateValue === 'object' && dateValue !== null) {
+            // Try different property names that Firestore uses when serializing
+            let seconds: number | undefined
+            let nanoseconds: number | undefined
+            
+            // Check for 'seconds' property (standard serialized format from backend)
+            if ('seconds' in dateValue) {
+              seconds = Number((dateValue as any).seconds)
+              nanoseconds = (dateValue as any).nanoseconds ? Number((dateValue as any).nanoseconds) : 0
+            } 
+            // Check for '_seconds' property (alternative format)
+            else if ('_seconds' in dateValue) {
+              seconds = Number((dateValue as any)._seconds)
+              nanoseconds = (dateValue as any)._nanoseconds ? Number((dateValue as any)._nanoseconds) : 0
+            } 
+            // Check for toDate method (client-side SDK format)
+            else if ('toDate' in dateValue && typeof (dateValue as any).toDate === 'function') {
+              startDate = (dateValue as any).toDate()
+            }
+            
+            if (seconds !== undefined && !isNaN(seconds)) {
+              // Convert seconds to milliseconds and add nanoseconds
+              const milliseconds = seconds * 1000
+              const nanoMs = nanoseconds ? nanoseconds / 1000000 : 0
+              startDate = new Date(milliseconds + nanoMs)
+            }
+          } else if (dateValue instanceof Date) {
+            startDate = dateValue
+          } else if (typeof dateValue === 'string') {
             // If it's already a string (ISO format), parse it
-            startDate = new Date(existingExperience.startDate)
+            startDate = new Date(dateValue)
+          } else if (typeof dateValue === 'number') {
+            // If it's a timestamp in milliseconds
+            startDate = new Date(dateValue)
+          }
+          
+          // Validate the date
+          if (startDate && (isNaN(startDate.getTime()) || !isFinite(startDate.getTime()))) {
+            console.warn('Invalid date parsed:', existingExperience.startDate)
+            startDate = null
           }
         } catch (error) {
           console.error('Error parsing startDate:', error, existingExperience.startDate)
+          startDate = null
         }
       }
       

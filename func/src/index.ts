@@ -694,6 +694,32 @@ export const checkChefProfileComplete = onCall(async (request) => {
 // EXPERIENCE FUNCTIONS
 // ============================================================================
 
+// Helper function to serialize Firestore Timestamps in experience data
+function serializeExperienceData(data: any): any {
+  const serialized: any = { ...data };
+  
+  // Convert startDate Timestamp
+  if (serialized.startDate && serialized.startDate instanceof admin.firestore.Timestamp) {
+    serialized.startDate = {
+      seconds: serialized.startDate.seconds,
+      nanoseconds: serialized.startDate.nanoseconds,
+    };
+  }
+  
+  // Convert other Timestamps
+  const timestampFields = ['createdAt', 'updatedAt', 'publishedAt'];
+  for (const field of timestampFields) {
+    if (serialized[field] && serialized[field] instanceof admin.firestore.Timestamp) {
+      serialized[field] = {
+        seconds: serialized[field].seconds,
+        nanoseconds: serialized[field].nanoseconds,
+      };
+    }
+  }
+  
+  return serialized;
+}
+
 interface ExperienceData {
   chefId: string;
   status: "draft" | "published" | "completed" | "canceled";
@@ -833,12 +859,12 @@ export const createExperience = onCall(async (request) => {
 
     logger.info(`Experience created: ${experienceRef.id} by chef ${auth.uid}`);
 
-    return {
+    return serializeExperienceData({
       id: experienceRef.id,
       ...experienceData,
       createdAt: now,
       updatedAt: now,
-    };
+    });
   } catch (error: any) {
     logger.error("Create experience error", error);
     if (error instanceof HttpsError) {
@@ -955,10 +981,10 @@ export const updateExperience = onCall(async (request) => {
     logger.info(`Experience updated: ${experienceId} by chef ${auth.uid}`);
 
     const updatedDoc = await experienceRef.get();
-    return {
+    return serializeExperienceData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
-    };
+    });
   } catch (error: any) {
     logger.error("Update experience error", error);
     if (error instanceof HttpsError) {
@@ -1042,10 +1068,10 @@ export const publishExperience = onCall(async (request) => {
     logger.info(`Experience published: ${experienceId} by chef ${auth.uid}`);
 
     const updatedDoc = await experienceRef.get();
-    return {
+    return serializeExperienceData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
-    };
+    });
   } catch (error: any) {
     logger.error("Publish experience error", error);
     if (error instanceof HttpsError) {
@@ -1104,10 +1130,10 @@ export const unpublishExperience = onCall(async (request) => {
     logger.info(`Experience unpublished: ${experienceId} by chef ${auth.uid}`);
 
     const updatedDoc = await experienceRef.get();
-    return {
+    return serializeExperienceData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
-    };
+    });
   } catch (error: any) {
     logger.error("Unpublish experience error", error);
     if (error instanceof HttpsError) {
@@ -1166,10 +1192,10 @@ export const cancelExperience = onCall(async (request) => {
     logger.info(`Experience canceled: ${experienceId} by chef ${auth.uid}`);
 
     const updatedDoc = await experienceRef.get();
-    return {
+    return serializeExperienceData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
-    };
+    });
   } catch (error: any) {
     logger.error("Cancel experience error", error);
     if (error instanceof HttpsError) {
@@ -1213,10 +1239,10 @@ export const getExperience = onCall(async (request) => {
       }
     }
 
-    return {
+    return serializeExperienceData({
       id: experienceDoc.id,
       ...experienceData,
-    };
+    });
   } catch (error: any) {
     logger.error("Get experience error", error);
     if (error instanceof HttpsError) {
@@ -1264,10 +1290,12 @@ export const getChefExperiences = onCall(async (request) => {
 
     const snapshot = await query.get();
 
-    return snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    return snapshot.docs.map((doc) => 
+      serializeExperienceData({
+        id: doc.id,
+        ...doc.data(),
+      })
+    );
   } catch (error: any) {
     logger.error("Get chef experiences error", error);
     if (error instanceof HttpsError) {
