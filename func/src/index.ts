@@ -2274,15 +2274,47 @@ export const stripeWebhook = onRequest(
 
     let event: Stripe.Event;
 
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      logger.error("STRIPE_WEBHOOK_SECRET not set");
+      res.status(500).send("Webhook secret not configured");
+      return;
+    }
+
     try {
-      const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-      if (!webhookSecret) {
-        throw new Error("STRIPE_WEBHOOK_SECRET not set");
+      // For Firebase Functions v2, req.body might be parsed JSON
+      // We need the raw body for signature verification
+      // Try to get raw body from the request
+      let rawBody: Buffer | string;
+      
+      // Check if body is already a Buffer (raw)
+      if (Buffer.isBuffer(req.body)) {
+        rawBody = req.body;
+      } else if (typeof req.body === 'string') {
+        rawBody = req.body;
+      } else {
+        // Body was parsed as JSON - we need to reconstruct it
+        // This is not ideal but necessary for signature verification
+        // Note: This might fail if the body was modified during parsing
+        const bodyString = JSON.stringify(req.body);
+        rawBody = bodyString;
+        logger.warn("Webhook body was parsed as JSON - reconstructing for signature verification");
       }
 
-      event = getStripe().webhooks.constructEvent(req.body, sig, webhookSecret);
+      event = getStripe().webhooks.constructEvent(
+        typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody,
+        sig,
+        webhookSecret
+      );
+      logger.info(`Webhook signature verified for event: ${event.type}`);
     } catch (err: any) {
-      logger.error("Webhook signature verification failed", err.message);
+      logger.error("Webhook signature verification failed", {
+        error: err.message,
+        bodyType: typeof req.body,
+        isBuffer: Buffer.isBuffer(req.body),
+        hasSignature: !!sig,
+        webhookSecretSet: !!webhookSecret
+      });
       res.status(400).send(`Webhook Error: ${err.message}`);
       return;
     }
@@ -2335,9 +2367,13 @@ export const stripeWebhook = onRequest(
         }
 
         logger.info(`Payment ${paymentId} confirmed for user ${paymentData.payerId}`);
+        res.status(200).send("OK");
+        return;
       } catch (error: any) {
         logger.error("Error processing checkout.session.completed", error);
-        // Don't fail the webhook - Stripe will retry
+        // Return 200 to prevent infinite retries
+        res.status(200).send("OK");
+        return;
       }
     } else if (event.type === "charge.refunded") {
       const charge = event.data.object as Stripe.Charge;
