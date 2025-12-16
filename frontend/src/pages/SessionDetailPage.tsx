@@ -122,6 +122,16 @@ export default function SessionDetailPage() {
   const attendeeCount = session?.attendeeCount ?? 0
   const isOwner = auth.currentUser?.uid === session?.chefId
 
+  // Get attendees if user is the chef
+  const { data: attendees, isLoading: isLoadingAttendees } = useQuery({
+    queryKey: ['sessionAttendees', id],
+    queryFn: async () => {
+      if (!id || !isOwner) return []
+      return await sessionService.getSessionAttendees(id)
+    },
+    enabled: !!id && isOwner,
+  })
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -350,7 +360,7 @@ export default function SessionDetailPage() {
           )}
 
           {/* Attendees List (Chef View) */}
-          {isOwner && attendees && (
+          {isOwner && (
             <div className="mb-6 pt-6 border-t border-gray-200">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
@@ -359,11 +369,16 @@ export default function SessionDetailPage() {
                     Attendees
                   </h2>
                   <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-medium">
-                    {attendees.length}
+                    {attendeeCount}
                   </span>
                 </div>
               </div>
-              {attendees.length > 0 ? (
+              {isLoadingAttendees ? (
+                <div className="text-center py-4">
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary-500 mx-auto"></div>
+                  <p className="text-sm text-gray-500 mt-2">Loading attendees...</p>
+                </div>
+              ) : attendees && attendees.length > 0 ? (
                 <div className="space-y-2">
                   {attendees.map((attendee: any) => (
                     <div
@@ -377,7 +392,9 @@ export default function SessionDetailPage() {
                       <div className="text-xs text-gray-500">
                         {attendee.joinedAt?.seconds
                           ? new Date(attendee.joinedAt.seconds * 1000).toLocaleDateString()
-                          : 'Recently'}
+                          : attendee.joinedAt
+                          ? 'Recently'
+                          : ''}
                       </div>
                     </div>
                   ))}

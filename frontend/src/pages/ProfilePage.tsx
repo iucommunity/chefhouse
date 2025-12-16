@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { ChefHat, User, Plus, Calendar, MapPin, Users, Eye } from 'lucide-react'
+import { ChefHat, User, Plus, Calendar, MapPin, Users, Eye, BookmarkCheck, UsersRound } from 'lucide-react'
 import { auth } from '../config/firebase'
 import { firestoreService, sessionService } from '../services/firebase'
 import Button from '../components/ui/Button'
@@ -140,15 +140,12 @@ export default function ProfilePage() {
                       : null)
                   
                   return (
-                    <Link
+                    <motion.div
                       key={session.id}
-                      to={`/chef/session/edit?id=${session.id}`}
-                      className="block"
+                      whileHover={{ scale: 1.02 }}
+                      className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow"
                     >
-                      <motion.div
-                        whileHover={{ scale: 1.02 }}
-                        className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow"
-                      >
+                      <Link to={`/session/${session.id}`} className="block">
                         {session.imageUrl && (
                           <img
                             src={session.imageUrl}
@@ -173,7 +170,7 @@ export default function ProfilePage() {
                         <p className="text-gray-600 text-sm mb-4 line-clamp-2">
                           {session.purposeStatement || session.description}
                         </p>
-                        <div className="flex flex-wrap gap-4 text-sm text-gray-500">
+                        <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
                           {startDate && (
                             <div className="flex items-center gap-1">
                               <Calendar className="h-4 w-4" />
@@ -182,7 +179,12 @@ export default function ProfilePage() {
                           )}
                           <div className="flex items-center gap-1">
                             <Users className="h-4 w-4" />
-                            {session.maxGuests} guests
+                            {session.attendeeCount !== undefined 
+                              ? `${session.attendeeCount} / ${session.maxGuests} guests`
+                              : `${session.maxGuests} guests`}
+                            {session.isFull && (
+                              <span className="ml-1 text-xs text-red-600">Full</span>
+                            )}
                           </div>
                           <div className="flex items-center gap-1">
                             <span className="font-medium">
@@ -190,8 +192,34 @@ export default function ProfilePage() {
                             </span>
                           </div>
                         </div>
-                      </motion.div>
-                    </Link>
+                      </Link>
+                      <div className="flex gap-2 pt-4 border-t border-gray-100">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            navigate(`/chef/session/edit?id=${session.id}`)
+                          }}
+                          className="flex-1"
+                        >
+                          <Eye className="h-4 w-4 mr-2" />
+                          Edit
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            navigate(`/session/${session.id}`)
+                          }}
+                          className="flex-1"
+                        >
+                          <UsersRound className="h-4 w-4 mr-2" />
+                          Attendees
+                        </Button>
+                      </div>
+                    </motion.div>
                   )
                 })}
               </div>
