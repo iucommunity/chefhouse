@@ -1,5 +1,5 @@
-import { useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useParams, useNavigate } from 'react-router-dom'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { 
   Calendar, 
@@ -10,13 +10,19 @@ import {
   BookOpen, 
   Lightbulb,
   ChefHat,
-  Sparkles
+  Sparkles,
+  Bookmark,
+  BookmarkCheck
 } from 'lucide-react'
 import { sessionService, chefProfileService } from '../services/firebase'
+import { auth } from '../config/firebase'
 import Button from '../components/ui/Button'
+import toast from 'react-hot-toast'
 
 export default function SessionDetailPage() {
   const { id } = useParams()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
 
   const { data: session, isLoading } = useQuery({
     queryKey: ['session', id],
@@ -35,6 +41,46 @@ export default function SessionDetailPage() {
       return await chefProfileService.getProfile(session.chefId)
     },
     enabled: !!session?.chefId,
+  })
+
+  // Check if session is saved
+  const { data: savedSessions } = useQuery({
+    queryKey: ['savedSessions'],
+    queryFn: async () => {
+      return await sessionService.getSavedSessions()
+    },
+    enabled: !!auth.currentUser,
+  })
+
+  const isSaved = savedSessions?.some((s: any) => s.id === id) || false
+
+  // Save/Unsave mutations
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Session ID required')
+      return await sessionService.saveSession(id)
+    },
+    onSuccess: () => {
+      toast.success('Session saved!')
+      queryClient.invalidateQueries({ queryKey: ['savedSessions'] })
+    },
+    onError: (error: any) => {
+      toast.error(error.message || 'Failed to save session')
+    },
+  })
+
+  const unsaveMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Session ID required')
+      return await sessionService.unsaveSession(id)
+    },
+    onSuccess: () => {
+      toast.success('Session removed from saved')
+      queryClient.invalidateQueries({ queryKey: ['savedSessions'] })
+    },
+    onError: (error: any) => {
+      toast.error(error.message || 'Failed to unsave session')
+    },
   })
 
   if (isLoading) {
@@ -265,18 +311,64 @@ export default function SessionDetailPage() {
           )}
 
           {/* CTA */}
-          <div className="pt-6 border-t border-gray-200">
-            <Button
-              size="lg"
-              className="w-full"
-              disabled
-            >
-              Booking Coming Soon
-            </Button>
-            {session.isInviteOnly && (
-              <p className="text-sm text-gray-500 text-center mt-2">
-                This is an invite-only session
-              </p>
+          <div className="pt-6 border-t border-gray-200 space-y-3">
+            {auth.currentUser ? (
+              <>
+                <div className="flex gap-3">
+                  <Button
+                    size="lg"
+                    className="flex-1"
+                    disabled
+                  >
+                    Join Session
+                  </Button>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    onClick={() => {
+                      if (isSaved) {
+                        unsaveMutation.mutate()
+                      } else {
+                        saveMutation.mutate()
+                      }
+                    }}
+                    disabled={saveMutation.isPending || unsaveMutation.isPending}
+                  >
+                    {isSaved ? (
+                      <>
+                        <BookmarkCheck className="h-5 w-5 mr-2" />
+                        Saved
+                      </>
+                    ) : (
+                      <>
+                        <Bookmark className="h-5 w-5 mr-2" />
+                        Save
+                      </>
+                    )}
+                  </Button>
+                </div>
+                {session.isInviteOnly && (
+                  <p className="text-sm text-gray-500 text-center">
+                    This is an invite-only session
+                  </p>
+                )}
+                <p className="text-xs text-gray-400 text-center">
+                  Booking functionality coming soon
+                </p>
+              </>
+            ) : (
+              <>
+                <Button
+                  size="lg"
+                  className="w-full"
+                  onClick={() => navigate('/login')}
+                >
+                  Sign In to Join
+                </Button>
+                <p className="text-sm text-gray-500 text-center">
+                  Sign in to save sessions and join this experience
+                </p>
+              </>
             )}
           </div>
         </motion.div>

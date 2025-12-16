@@ -1269,38 +1269,373 @@ export const getChefSessions = onCall(async (request) => {
     const {auth} = request;
     const isOwner = auth && auth.uid === chefId;
 
-    let query = db
-      .collection("sessions")
-      .where("chefId", "==", chefId)
-      .orderBy("createdAt", "desc");
-
-    // Non-owners can only see published sessions
+    // Build query based on ownership and status filter
+    let query: admin.firestore.Query;
+    
     if (!isOwner) {
-      query = query.where("status", "==", "published") as any;
+      // Non-owners can only see published sessions
+      // This requires index: chefId (ASC), status (ASC), createdAt (DESC)
+      query = db
+        .collection("sessions")
+        .where("chefId", "==", chefId)
+        .where("status", "==", "published")
+        .orderBy("createdAt", "desc");
     } else if (status) {
-      query = query.where("status", "==", status) as any;
+      // Owner with specific status filter
+      // This requires index: chefId (ASC), status (ASC), createdAt (DESC)
+      query = db
+        .collection("sessions")
+        .where("chefId", "==", chefId)
+        .where("status", "==", status)
+        .orderBy("createdAt", "desc");
     } else {
-      // Owner can see all except canceled (unless specifically requested)
-      query = query.where("status", "in", [
-        "draft",
-        "published",
-        "completed",
-      ]) as any;
+      // Owner without status filter - use simpler query that only needs chefId + createdAt index
+      // Then filter in memory to exclude canceled
+      query = db
+        .collection("sessions")
+        .where("chefId", "==", chefId)
+        .orderBy("createdAt", "desc");
     }
 
     const snapshot = await query.get();
 
-    return snapshot.docs.map((doc) => 
-      serializeSessionData({
-        id: doc.id,
-        ...doc.data(),
-      })
-    );
+    let sessions = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+
+    // For owners without status filter, filter out canceled sessions in memory
+    if (isOwner && !status) {
+      sessions = sessions.filter((s: any) => 
+        s.status === "draft" || 
+        s.status === "published" || 
+        s.status === "completed"
+      );
+    }
+
+    return sessions.map((session) => serializeSessionData(session));
   } catch (error: any) {
     logger.error("Get chef sessions error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to get sessions");
+  }
+});
+
+/**
+ * Get discoverable sessions (published, future, with capacity)
+ * Used for the discovery/explore page
+ */
+export const getDiscoverableSessions = onCall(async (request) => {
+  try {
+    const {
+      timeFilter,
+      categoryFilter,
+      skillLevelFilter,
+      city,
+      limit = 50,
+    } = request.data as {
+      timeFilter?: "thisWeek" | "thisMonth" | "later";
+      categoryFilter?: string;
+      skillLevelFilter?: string;
+      city?: string;
+      limit?: number;
+    };
+
+    const now = admin.firestore.Timestamp.now();
+    
+    // Calculate time boundaries
+    const oneWeekFromNow = admin.firestore.Timestamp.fromMillis(
+      now.toMillis() + 7 * 24 * 60 * 60 * 1000
+    );
+    const oneMonthFromNow = admin.firestore.Timestamp.fromMillis(
+      now.toMillis() + 30 * 24 * 60 * 60 * 1000
+    );
+
+    // Start with base query: published sessions only
+    let query: admin.firestore.Query = db
+      .collection("sessions")
+      .where("status", "==", "published")
+      .where("startDate", ">", now); // Only future sessions
+
+    // Apply time filter
+    if (timeFilter === "thisWeek") {
+      query = query.where("startDate", "<=", oneWeekFromNow) as any;
+    } else if (timeFilter === "thisMonth") {
+      query = query.where("startDate", "<=", oneMonthFromNow) as any;
+    }
+    // "later" means no upper bound, just > now
+
+    // Apply category filter
+    if (categoryFilter) {
+      query = query.where("category", "==", categoryFilter) as any;
+    }
+
+    // Apply skill level filter
+    if (skillLevelFilter) {
+      query = query.where("skillLevel", "==", skillLevelFilter) as any;
+    }
+
+    // Order by start date (earliest first)
+    query = query.orderBy("startDate", "asc").limit(limit) as any;
+
+    const snapshot = await query.get();
+
+    let sessions = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+
+    // Filter by location (city) in memory if provided
+    // Note: We can't query nested address fields efficiently, so filter in memory
+    if (city) {
+      sessions = sessions.filter((s: any) => 
+        s.address?.city?.toLowerCase().includes(city.toLowerCase())
+      );
+    }
+
+    // Filter by capacity remaining (in memory)
+    // Note: We'll need to track capacity separately or calculate it
+    // For now, we'll assume all published sessions have capacity
+    // TODO: Add capacity tracking when booking is implemented
+
+    // Get chef profiles for each session
+    const chefIds = [...new Set(sessions.map((s: any) => s.chefId))];
+    const chefProfilesMap = new Map();
+    
+    for (const chefId of chefIds) {
+      try {
+        const chefProfileDoc = await db
+          .collection("chefProfiles")
+          .doc(chefId)
+          .get();
+        if (chefProfileDoc.exists) {
+          const profileData = chefProfileDoc.data();
+          chefProfilesMap.set(chefId, {
+            id: chefId,
+            fullName: profileData?.fullName || "Chef",
+            chefTitle: profileData?.chefTitle,
+            avatarUrl: profileData?.avatarUrl,
+          });
+        }
+      } catch (error) {
+        logger.warn(`Failed to fetch chef profile for ${chefId}`, error);
+      }
+    }
+
+    // Attach chef info to sessions
+    const sessionsWithChef = sessions.map((session: any) => ({
+      ...serializeSessionData(session),
+      chef: chefProfilesMap.get(session.chefId) || {
+        id: session.chefId,
+        fullName: "Chef",
+      },
+    }));
+
+    return sessionsWithChef;
+  } catch (error: any) {
+    logger.error("Get discoverable sessions error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get discoverable sessions");
+  }
+});
+
+/**
+ * Save a session (bookmark)
+ */
+export const saveSession = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Verify session exists and is published
+    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+    if (sessionData.status !== "published") {
+      throw new HttpsError("failed-precondition", "Only published sessions can be saved");
+    }
+
+    // Check if already saved
+    const savedDoc = await db
+      .collection("users")
+      .doc(auth.uid)
+      .collection("savedSessions")
+      .doc(sessionId)
+      .get();
+
+    if (savedDoc.exists) {
+      // Already saved, return success
+      return {success: true, message: "Session already saved"};
+    }
+
+    // Save the session
+    await db
+      .collection("users")
+      .doc(auth.uid)
+      .collection("savedSessions")
+      .doc(sessionId)
+      .set({
+        sessionId,
+        savedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+    logger.info(`Session ${sessionId} saved by user ${auth.uid}`);
+    return {success: true, message: "Session saved"};
+  } catch (error: any) {
+    logger.error("Save session error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to save session");
+  }
+});
+
+/**
+ * Unsave a session (remove bookmark)
+ */
+export const unsaveSession = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Remove the saved session
+    await db
+      .collection("users")
+      .doc(auth.uid)
+      .collection("savedSessions")
+      .doc(sessionId)
+      .delete();
+
+    logger.info(`Session ${sessionId} unsaved by user ${auth.uid}`);
+    return {success: true, message: "Session unsaved"};
+  } catch (error: any) {
+    logger.error("Unsave session error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to unsave session");
+  }
+});
+
+/**
+ * Get saved sessions for the current user
+ */
+export const getSavedSessions = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Get all saved session IDs
+    const savedSnapshot = await db
+      .collection("users")
+      .doc(auth.uid)
+      .collection("savedSessions")
+      .orderBy("savedAt", "desc")
+      .get();
+
+    if (savedSnapshot.empty) {
+      return [];
+    }
+
+    const sessionIds = savedSnapshot.docs.map((doc) => doc.id);
+
+    // Fetch session details in batches (Firestore limit is 10 for 'in' queries)
+    const batchSize = 10;
+    const sessions: any[] = [];
+
+    for (let i = 0; i < sessionIds.length; i += batchSize) {
+      const batch = sessionIds.slice(i, i + batchSize);
+      const sessionsSnapshot = await db
+        .collection("sessions")
+        .where(admin.firestore.FieldPath.documentId(), "in", batch)
+        .get();
+
+      for (const doc of sessionsSnapshot.docs) {
+        const sessionData = doc.data() as SessionData;
+        // Only return published sessions
+        if (sessionData.status === "published") {
+          sessions.push(serializeSessionData({
+            id: doc.id,
+            ...sessionData,
+          }));
+        }
+      }
+    }
+
+    // Get chef profiles
+    const chefIds = [...new Set(sessions.map((s: any) => s.chefId))];
+    const chefProfilesMap = new Map();
+    
+    for (const chefId of chefIds) {
+      try {
+        const chefProfileDoc = await db
+          .collection("chefProfiles")
+          .doc(chefId)
+          .get();
+        if (chefProfileDoc.exists) {
+          const profileData = chefProfileDoc.data();
+          chefProfilesMap.set(chefId, {
+            id: chefId,
+            fullName: profileData?.fullName || "Chef",
+            chefTitle: profileData?.chefTitle,
+            avatarUrl: profileData?.avatarUrl,
+          });
+        }
+      } catch (error) {
+        logger.warn(`Failed to fetch chef profile for ${chefId}`, error);
+      }
+    }
+
+    // Attach chef info and sort by saved date
+    const savedSessionsMap = new Map(
+      savedSnapshot.docs.map((doc) => [doc.id, doc.data()])
+    );
+
+    return sessions
+      .map((session: any) => ({
+        ...session,
+        chef: chefProfilesMap.get(session.chefId) || {
+          id: session.chefId,
+          fullName: "Chef",
+        },
+        savedAt: savedSessionsMap.get(session.id)?.savedAt,
+      }))
+      .sort((a, b) => {
+        // Sort by savedAt (most recently saved first)
+        const aTime = a.savedAt?.seconds || 0;
+        const bTime = b.savedAt?.seconds || 0;
+        return bTime - aTime;
+      });
+  } catch (error: any) {
+    logger.error("Get saved sessions error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get saved sessions");
   }
 });

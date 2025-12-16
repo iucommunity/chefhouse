@@ -10,6 +10,7 @@ import ChefDetailPage from './pages/ChefDetailPage'
 import SessionDetailPage from './pages/SessionDetailPage'
 import ChefProfileCreatePage from './pages/chef/ChefProfileCreatePage'
 import SessionCreatePage from './pages/chef/SessionCreatePage'
+import SavedSessionsPage from './pages/SavedSessionsPage'
 import RoleSelectionPage from './pages/auth/RoleSelectionPage'
 import AuthChoicePage from './pages/auth/AuthChoicePage'
 import ChefSignupPage from './pages/auth/ChefSignupPage'
@@ -28,6 +29,7 @@ function App() {
           <Route path="explore" element={<ExplorePage />} />
           <Route path="feed" element={<FeedPage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="saved" element={<SavedSessionsPage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
           <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />
           <Route path="chef/session/create" element={<SessionCreatePage />} />

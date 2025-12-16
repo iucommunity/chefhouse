@@ -301,6 +301,40 @@ export const sessionService = {
     const result = await getChefSessionsFn({ chefId, status })
     return result.data as any[]
   },
+
+  // Get discoverable sessions (for discovery/explore page)
+  getDiscoverableSessions: async (filters?: {
+    timeFilter?: 'thisWeek' | 'thisMonth' | 'later'
+    categoryFilter?: string
+    skillLevelFilter?: string
+    city?: string
+    limit?: number
+  }) => {
+    const getDiscoverableSessionsFn = httpsCallable(functions, 'getDiscoverableSessions')
+    const result = await getDiscoverableSessionsFn(filters || {})
+    return result.data as any[]
+  },
+
+  // Save a session (bookmark)
+  saveSession: async (sessionId: string) => {
+    const saveSessionFn = httpsCallable(functions, 'saveSession')
+    const result = await saveSessionFn({ sessionId })
+    return result.data as any
+  },
+
+  // Unsave a session (remove bookmark)
+  unsaveSession: async (sessionId: string) => {
+    const unsaveSessionFn = httpsCallable(functions, 'unsaveSession')
+    const result = await unsaveSessionFn({ sessionId })
+    return result.data as any
+  },
+
+  // Get saved sessions for current user
+  getSavedSessions: async () => {
+    const getSavedSessionsFn = httpsCallable(functions, 'getSavedSessions')
+    const result = await getSavedSessionsFn({})
+    return result.data as any[]
+  },
 }
 
 export default {
