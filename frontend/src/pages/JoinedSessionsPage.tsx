@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { CheckCircle2, Calendar, Clock } from 'lucide-react'
+import { CheckCircle2, Calendar, Clock, ArrowLeft } from 'lucide-react'
 import { sessionService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import { useNavigate } from 'react-router-dom'
