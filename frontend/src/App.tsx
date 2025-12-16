@@ -9,6 +9,7 @@ import LoginPage from './pages/LoginPage'
 import ChefDetailPage from './pages/ChefDetailPage'
 import ExperienceDetailPage from './pages/ExperienceDetailPage'
 import ChefProfileCreatePage from './pages/chef/ChefProfileCreatePage'
+import ExperienceCreatePage from './pages/chef/ExperienceCreatePage'
 import RoleSelectionPage from './pages/auth/RoleSelectionPage'
 import AuthChoicePage from './pages/auth/AuthChoicePage'
 import ChefSignupPage from './pages/auth/ChefSignupPage'
@@ -29,6 +30,8 @@ function App() {
           <Route path="profile" element={<ProfilePage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
           <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />
+          <Route path="chef/experience/create" element={<ExperienceCreatePage />} />
+          <Route path="chef/experience/edit" element={<ExperienceCreatePage />} />
           <Route path="experience/:id" element={<ExperienceDetailPage />} />
         </Route>
         {/* Authentication Routes */}

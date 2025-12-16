@@ -40,6 +40,48 @@ interface UserData {
   magicLinkExpires?: admin.firestore.Timestamp;
 }
 
+interface ExperienceData {
+  chefId: string;
+  status: "draft" | "published" | "completed" | "canceled";
+  // Identity
+  title: string;
+  purposeStatement: string;
+  category: "dinner" | "workshop" | "tasting" | "pop-up" | "other";
+  skillLevel: "beginner" | "intermediate" | "advanced" | "all";
+  // Time & Space
+  startDate: admin.firestore.Timestamp;
+  duration: number; // in minutes
+  locationType: "restaurant" | "private_venue" | "outdoor" | "chef_provided";
+  address?: {
+    street?: string;
+    city: string;
+    state?: string;
+    country: string;
+    zipCode?: string;
+    coordinates?: {
+      lat: number;
+      lng: number;
+    };
+  };
+  // Capacity
+  maxGuests: number;
+  minGuests?: number;
+  isInviteOnly: boolean;
+  // Pricing
+  price: number;
+  currency: string;
+  isFree: boolean;
+  // Narrative
+  description: string;
+  whatMakesItUnique: string;
+  whatGuestsWillLearn: string;
+  // Metadata
+  createdAt: admin.firestore.Timestamp;
+  updatedAt: admin.firestore.Timestamp;
+  publishedAt?: admin.firestore.Timestamp;
+  imageUrl?: string;
+}
+
 interface ChefProfileData {
   userId: string;
   fullName: string;
@@ -645,5 +687,591 @@ export const checkChefProfileComplete = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to check profile");
+  }
+});
+
+// ============================================================================
+// EXPERIENCE FUNCTIONS
+// ============================================================================
+
+interface ExperienceData {
+  chefId: string;
+  status: "draft" | "published" | "completed" | "canceled";
+  // Identity
+  title: string;
+  purposeStatement: string;
+  category: "dinner" | "workshop" | "tasting" | "pop-up" | "other";
+  skillLevel: "beginner" | "intermediate" | "advanced" | "all";
+  // Time & Space
+  startDate: admin.firestore.Timestamp;
+  duration: number; // in minutes
+  locationType: "restaurant" | "private_venue" | "outdoor" | "chef_provided";
+  address?: {
+    street?: string;
+    city: string;
+    state?: string;
+    country: string;
+    zipCode?: string;
+    coordinates?: {
+      lat: number;
+      lng: number;
+    };
+  };
+  // Capacity
+  maxGuests: number;
+  minGuests?: number;
+  isInviteOnly: boolean;
+  // Pricing
+  price: number;
+  currency: string;
+  isFree: boolean;
+  // Narrative
+  description: string;
+  whatMakesItUnique: string;
+  whatGuestsWillLearn: string;
+  // Metadata
+  createdAt: admin.firestore.Timestamp;
+  updatedAt: admin.firestore.Timestamp;
+  publishedAt?: admin.firestore.Timestamp;
+  imageUrl?: string;
+}
+
+/**
+ * Create a new experience (always starts as draft)
+ */
+export const createExperience = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const data = request.data as Partial<ExperienceData>;
+    if (!data.title || !data.purposeStatement || !data.category) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Title, purpose statement, and category are required"
+      );
+    }
+
+    // Verify user is a chef with published profile
+    const userDoc = await db.collection("users").doc(auth.uid).get();
+    if (!userDoc.exists) {
+      throw new HttpsError("not-found", "User not found");
+    }
+
+    const userData = userDoc.data() as UserData;
+    if (userData.role !== "chef") {
+      throw new HttpsError(
+        "permission-denied",
+        "Only chefs can create experiences"
+      );
+    }
+
+    // Check if chef profile is published
+    const profileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", auth.uid)
+      .where("status", "==", "published")
+      .limit(1)
+      .get();
+
+    if (profileQuery.empty) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Chef profile must be published before creating experiences"
+      );
+    }
+
+    // Convert startDate if it's a string or object
+    let startDate = admin.firestore.Timestamp.now();
+    if (data.startDate) {
+      if (data.startDate instanceof admin.firestore.Timestamp) {
+        startDate = data.startDate;
+      } else if (typeof data.startDate === "object" && "seconds" in data.startDate) {
+        const dateObj = data.startDate as { seconds: number; nanoseconds?: number };
+        startDate = admin.firestore.Timestamp.fromMillis(
+          dateObj.seconds * 1000 + (dateObj.nanoseconds || 0) / 1000000
+        );
+      } else if (typeof data.startDate === "string") {
+        startDate = admin.firestore.Timestamp.fromDate(new Date(data.startDate));
+      } else if (typeof data.startDate === "number") {
+        startDate = admin.firestore.Timestamp.fromMillis(data.startDate);
+      }
+    }
+
+    // Create experience document
+    const experienceData: Omit<ExperienceData, "createdAt" | "updatedAt"> = {
+      chefId: auth.uid,
+      status: "draft",
+      title: data.title,
+      purposeStatement: data.purposeStatement,
+      category: data.category || "other",
+      skillLevel: data.skillLevel || "all",
+      startDate,
+      duration: data.duration || 120, // Default 2 hours
+      locationType: data.locationType || "chef_provided",
+      address: data.address,
+      maxGuests: data.maxGuests || 10,
+      minGuests: data.minGuests,
+      isInviteOnly: data.isInviteOnly || false,
+      price: data.price || 0,
+      currency: data.currency || "USD",
+      isFree: data.isFree !== undefined ? data.isFree : (data.price === 0 || !data.price),
+      description: data.description || "",
+      whatMakesItUnique: data.whatMakesItUnique || "",
+      whatGuestsWillLearn: data.whatGuestsWillLearn || "",
+      imageUrl: data.imageUrl,
+    };
+
+    const now = admin.firestore.Timestamp.now();
+    const experienceRef = await db.collection("experiences").add({
+      ...experienceData,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    logger.info(`Experience created: ${experienceRef.id} by chef ${auth.uid}`);
+
+    return {
+      id: experienceRef.id,
+      ...experienceData,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error: any) {
+    logger.error("Create experience error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to create experience");
+  }
+});
+
+/**
+ * Update an experience (only if draft or published)
+ */
+export const updateExperience = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {experienceId, ...updateData} = request.data as {
+      experienceId: string;
+      [key: string]: any;
+    };
+
+    if (!experienceId) {
+      throw new HttpsError("invalid-argument", "Experience ID is required");
+    }
+
+    const experienceRef = db.collection("experiences").doc(experienceId);
+    const experienceDoc = await experienceRef.get();
+
+    if (!experienceDoc.exists) {
+      throw new HttpsError("not-found", "Experience not found");
+    }
+
+    const experienceData = experienceDoc.data() as ExperienceData;
+
+    // Verify ownership
+    if (experienceData.chefId !== auth.uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "You can only update your own experiences"
+      );
+    }
+
+    // Only allow updates to draft or published experiences
+    if (
+      experienceData.status !== "draft" &&
+      experienceData.status !== "published"
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Cannot update experience with status: ${experienceData.status}`
+      );
+    }
+
+    // Prepare update data (exclude immutable fields)
+    const allowedFields = [
+      "title",
+      "purposeStatement",
+      "category",
+      "skillLevel",
+      "startDate",
+      "duration",
+      "locationType",
+      "address",
+      "maxGuests",
+      "minGuests",
+      "isInviteOnly",
+      "price",
+      "currency",
+      "isFree",
+      "description",
+      "whatMakesItUnique",
+      "whatGuestsWillLearn",
+      "imageUrl",
+    ];
+
+    const cleanedData: any = {};
+    for (const field of allowedFields) {
+      if (updateData[field] !== undefined) {
+        if (field === "startDate") {
+          // Convert startDate if it's a string or object
+          let startDate = updateData[field];
+          if (startDate instanceof admin.firestore.Timestamp) {
+            cleanedData[field] = startDate;
+          } else if (typeof startDate === "object" && "seconds" in startDate) {
+            cleanedData[field] = admin.firestore.Timestamp.fromMillis(
+              startDate.seconds * 1000 + (startDate.nanoseconds || 0) / 1000000
+            );
+          } else if (typeof startDate === "string") {
+            cleanedData[field] = admin.firestore.Timestamp.fromDate(new Date(startDate));
+          } else if (typeof startDate === "number") {
+            cleanedData[field] = admin.firestore.Timestamp.fromMillis(startDate);
+          } else {
+            cleanedData[field] = startDate;
+          }
+        } else {
+          cleanedData[field] = updateData[field];
+        }
+      }
+    }
+
+    // Recalculate isFree if price is updated
+    if (cleanedData.price !== undefined) {
+      cleanedData.isFree = cleanedData.price === 0;
+    }
+
+    // Update document
+    cleanedData.updatedAt = admin.firestore.Timestamp.now();
+
+    await experienceRef.update(cleanedData);
+
+    logger.info(`Experience updated: ${experienceId} by chef ${auth.uid}`);
+
+    const updatedDoc = await experienceRef.get();
+    return {
+      id: updatedDoc.id,
+      ...updatedDoc.data(),
+    };
+  } catch (error: any) {
+    logger.error("Update experience error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to update experience");
+  }
+});
+
+/**
+ * Publish an experience (only if draft)
+ */
+export const publishExperience = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {experienceId} = request.data as {experienceId: string};
+
+    if (!experienceId) {
+      throw new HttpsError("invalid-argument", "Experience ID is required");
+    }
+
+    const experienceRef = db.collection("experiences").doc(experienceId);
+    const experienceDoc = await experienceRef.get();
+
+    if (!experienceDoc.exists) {
+      throw new HttpsError("not-found", "Experience not found");
+    }
+
+    const experienceData = experienceDoc.data() as ExperienceData;
+
+    // Verify ownership
+    if (experienceData.chefId !== auth.uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "You can only publish your own experiences"
+      );
+    }
+
+    // Only allow publishing draft experiences
+    if (experienceData.status !== "draft") {
+      throw new HttpsError(
+        "failed-precondition",
+        `Only draft experiences can be published. Current status: ${experienceData.status}`
+      );
+    }
+
+    // Validate required fields for publishing
+    const requiredFields = [
+      "title",
+      "purposeStatement",
+      "category",
+      "startDate",
+      "duration",
+      "locationType",
+      "maxGuests",
+      "description",
+    ];
+
+    for (const field of requiredFields) {
+      if (!experienceData[field as keyof ExperienceData]) {
+        throw new HttpsError(
+          "failed-precondition",
+          `Cannot publish: ${field} is required`
+        );
+      }
+    }
+
+    const now = admin.firestore.Timestamp.now();
+
+    await experienceRef.update({
+      status: "published",
+      publishedAt: now,
+      updatedAt: now,
+    });
+
+    logger.info(`Experience published: ${experienceId} by chef ${auth.uid}`);
+
+    const updatedDoc = await experienceRef.get();
+    return {
+      id: updatedDoc.id,
+      ...updatedDoc.data(),
+    };
+  } catch (error: any) {
+    logger.error("Publish experience error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to publish experience");
+  }
+});
+
+/**
+ * Unpublish an experience (only if published)
+ */
+export const unpublishExperience = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {experienceId} = request.data as {experienceId: string};
+
+    if (!experienceId) {
+      throw new HttpsError("invalid-argument", "Experience ID is required");
+    }
+
+    const experienceRef = db.collection("experiences").doc(experienceId);
+    const experienceDoc = await experienceRef.get();
+
+    if (!experienceDoc.exists) {
+      throw new HttpsError("not-found", "Experience not found");
+    }
+
+    const experienceData = experienceDoc.data() as ExperienceData;
+
+    // Verify ownership
+    if (experienceData.chefId !== auth.uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "You can only unpublish your own experiences"
+      );
+    }
+
+    // Only allow unpublishing published experiences
+    if (experienceData.status !== "published") {
+      throw new HttpsError(
+        "failed-precondition",
+        `Only published experiences can be unpublished. Current status: ${experienceData.status}`
+      );
+    }
+
+    await experienceRef.update({
+      status: "draft",
+      updatedAt: admin.firestore.Timestamp.now(),
+    });
+
+    logger.info(`Experience unpublished: ${experienceId} by chef ${auth.uid}`);
+
+    const updatedDoc = await experienceRef.get();
+    return {
+      id: updatedDoc.id,
+      ...updatedDoc.data(),
+    };
+  } catch (error: any) {
+    logger.error("Unpublish experience error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to unpublish experience");
+  }
+});
+
+/**
+ * Cancel an experience (only if published)
+ */
+export const cancelExperience = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {experienceId} = request.data as {experienceId: string};
+
+    if (!experienceId) {
+      throw new HttpsError("invalid-argument", "Experience ID is required");
+    }
+
+    const experienceRef = db.collection("experiences").doc(experienceId);
+    const experienceDoc = await experienceRef.get();
+
+    if (!experienceDoc.exists) {
+      throw new HttpsError("not-found", "Experience not found");
+    }
+
+    const experienceData = experienceDoc.data() as ExperienceData;
+
+    // Verify ownership
+    if (experienceData.chefId !== auth.uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "You can only cancel your own experiences"
+      );
+    }
+
+    // Only allow canceling published experiences
+    if (experienceData.status !== "published") {
+      throw new HttpsError(
+        "failed-precondition",
+        `Only published experiences can be canceled. Current status: ${experienceData.status}`
+      );
+    }
+
+    await experienceRef.update({
+      status: "canceled",
+      updatedAt: admin.firestore.Timestamp.now(),
+    });
+
+    logger.info(`Experience canceled: ${experienceId} by chef ${auth.uid}`);
+
+    const updatedDoc = await experienceRef.get();
+    return {
+      id: updatedDoc.id,
+      ...updatedDoc.data(),
+    };
+  } catch (error: any) {
+    logger.error("Cancel experience error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to cancel experience");
+  }
+});
+
+/**
+ * Get a single experience
+ */
+export const getExperience = onCall(async (request) => {
+  try {
+    const {experienceId} = request.data as {experienceId: string};
+
+    if (!experienceId) {
+      throw new HttpsError("invalid-argument", "Experience ID is required");
+    }
+
+    const experienceDoc = await db
+      .collection("experiences")
+      .doc(experienceId)
+      .get();
+
+    if (!experienceDoc.exists) {
+      throw new HttpsError("not-found", "Experience not found");
+    }
+
+    const experienceData = experienceDoc.data() as ExperienceData;
+
+    // Only return published experiences to non-owners
+    const {auth} = request;
+    if (
+      !auth ||
+      !auth.uid ||
+      experienceData.chefId !== auth.uid
+    ) {
+      if (experienceData.status !== "published") {
+        throw new HttpsError("not-found", "Experience not found");
+      }
+    }
+
+    return {
+      id: experienceDoc.id,
+      ...experienceData,
+    };
+  } catch (error: any) {
+    logger.error("Get experience error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get experience");
+  }
+});
+
+/**
+ * Get experiences for a chef
+ */
+export const getChefExperiences = onCall(async (request) => {
+  try {
+    const {chefId, status} = request.data as {
+      chefId: string;
+      status?: "draft" | "published" | "completed" | "canceled";
+    };
+
+    if (!chefId) {
+      throw new HttpsError("invalid-argument", "Chef ID is required");
+    }
+
+    const {auth} = request;
+    const isOwner = auth && auth.uid === chefId;
+
+    let query = db
+      .collection("experiences")
+      .where("chefId", "==", chefId)
+      .orderBy("createdAt", "desc");
+
+    // Non-owners can only see published experiences
+    if (!isOwner) {
+      query = query.where("status", "==", "published") as any;
+    } else if (status) {
+      query = query.where("status", "==", status) as any;
+    } else {
+      // Owner can see all except canceled (unless specifically requested)
+      query = query.where("status", "in", [
+        "draft",
+        "published",
+        "completed",
+      ]) as any;
+    }
+
+    const snapshot = await query.get();
+
+    return snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+  } catch (error: any) {
+    logger.error("Get chef experiences error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get experiences");
   }
 });

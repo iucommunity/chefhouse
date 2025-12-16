@@ -251,10 +251,63 @@ export const storageService = {
   },
 }
 
+// Experience Service
+export const experienceService = {
+  // Create experience
+  createExperience: async (experienceData: any) => {
+    const createExperienceFn = httpsCallable(functions, 'createExperience')
+    const result = await createExperienceFn(experienceData)
+    return result.data as any
+  },
+
+  // Update experience
+  updateExperience: async (experienceId: string, experienceData: any) => {
+    const updateExperienceFn = httpsCallable(functions, 'updateExperience')
+    const result = await updateExperienceFn({ experienceId, ...experienceData })
+    return result.data as any
+  },
+
+  // Publish experience
+  publishExperience: async (experienceId: string) => {
+    const publishExperienceFn = httpsCallable(functions, 'publishExperience')
+    const result = await publishExperienceFn({ experienceId })
+    return result.data as any
+  },
+
+  // Unpublish experience
+  unpublishExperience: async (experienceId: string) => {
+    const unpublishExperienceFn = httpsCallable(functions, 'unpublishExperience')
+    const result = await unpublishExperienceFn({ experienceId })
+    return result.data as any
+  },
+
+  // Cancel experience
+  cancelExperience: async (experienceId: string) => {
+    const cancelExperienceFn = httpsCallable(functions, 'cancelExperience')
+    const result = await cancelExperienceFn({ experienceId })
+    return result.data as any
+  },
+
+  // Get single experience
+  getExperience: async (experienceId: string) => {
+    const getExperienceFn = httpsCallable(functions, 'getExperience')
+    const result = await getExperienceFn({ experienceId })
+    return result.data as any
+  },
+
+  // Get chef experiences
+  getChefExperiences: async (chefId: string, status?: string) => {
+    const getChefExperiencesFn = httpsCallable(functions, 'getChefExperiences')
+    const result = await getChefExperiencesFn({ chefId, status })
+    return result.data as any[]
+  },
+}
+
 export default {
   auth: authService,
   firestore: firestoreService,
   storage: storageService,
   chefProfile: chefProfileService,
+  experience: experienceService,
 }
 

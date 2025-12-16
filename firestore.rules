@@ -35,8 +35,14 @@ service cloud.firestore {
     
     // Experiences
     match /experiences/{experienceId} {
-      allow read: if request.auth != null;
+      // Anyone can read published experiences, owners can read their own (including drafts)
+      allow read: if request.auth != null && (
+        resource.data.status == "published" || 
+        resource.data.chefId == request.auth.uid
+      );
+      // Only chefs can create experiences
       allow create: if request.auth != null;
+      // Only owners can update/delete their own experiences
       allow update, delete: if request.auth != null && 
         resource.data.chefId == request.auth.uid;
     }
