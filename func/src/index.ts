@@ -2613,12 +2613,20 @@ export const getUserPayments = onCall(async (request) => {
 
     const payments = paymentsSnapshot.docs.map((doc) => {
       const data = doc.data() as PaymentData;
+      // Serialize Timestamps for consistent frontend parsing
       return {
         id: doc.id,
         ...data,
-        createdAt: data.createdAt,
-        paidAt: data.paidAt,
-        refundedAt: data.refundedAt,
+        amount: data.amount,
+        createdAt: data.createdAt?.seconds
+          ? { seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds }
+          : data.createdAt,
+        paidAt: data.paidAt?.seconds
+          ? { seconds: data.paidAt.seconds, nanoseconds: data.paidAt.nanoseconds }
+          : data.paidAt,
+        refundedAt: data.refundedAt?.seconds
+          ? { seconds: data.refundedAt.seconds, nanoseconds: data.refundedAt.nanoseconds }
+          : data.refundedAt,
       };
     });
 

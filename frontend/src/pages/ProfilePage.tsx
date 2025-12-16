@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { ChefHat, User, Plus, Calendar, MapPin, Users, Eye, BookmarkCheck, UsersRound } from 'lucide-react'
+import { ChefHat, User, Plus, Calendar, MapPin, Users, Eye, BookmarkCheck, UsersRound, DollarSign } from 'lucide-react'
 import { auth } from '../config/firebase'
 import { firestoreService, sessionService } from '../services/firebase'
 import Button from '../components/ui/Button'
@@ -92,6 +92,14 @@ export default function ProfilePage() {
               >
                 <Plus className="h-4 w-4 mr-2" />
                 Create Session
+              </Button>
+              <Button
+                onClick={() => navigate('/chef/earnings')}
+                variant="outline"
+                className="w-full md:w-auto"
+              >
+                <DollarSign className="h-4 w-4 mr-2" />
+                View Earnings
               </Button>
             </div>
           )}
