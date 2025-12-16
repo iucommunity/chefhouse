@@ -14,7 +14,8 @@ import {
   Bookmark,
   BookmarkCheck,
   CheckCircle2,
-  XCircle
+  XCircle,
+  CreditCard
 } from 'lucide-react'
 import { sessionService, chefProfileService, paymentService } from '../services/firebase'
 import { auth } from '../config/firebase'
@@ -116,11 +117,29 @@ export default function SessionDetailPage() {
     },
   })
 
+  // Payment checkout mutation
+  const checkoutMutation = useMutation({
+    mutationFn: async () => {
+      if (!id || !attendanceId) throw new Error('Session ID and Attendance ID required')
+      return await paymentService.createCheckoutSession(id, attendanceId)
+    },
+    onSuccess: (data) => {
+      // Redirect to Stripe checkout
+      window.location.href = data.checkoutUrl
+    },
+    onError: (error: any) => {
+      toast.error(error.message || 'Failed to start checkout')
+    },
+  })
+
   const userJoined = session?.userJoined || false
   const isFull = session?.isFull || false
   const remainingSeats = session?.remainingSeats ?? 0
   const attendeeCount = session?.attendeeCount ?? 0
   const isOwner = auth.currentUser?.uid === session?.chefId
+  const attendanceId = session?.attendanceId
+  const paymentStatus = session?.paymentStatus
+  const needsPayment = userJoined && !session?.isFree && paymentStatus !== 'paid'
 
   // Get attendees if user is the chef
   const { data: attendees, isLoading: isLoadingAttendees } = useQuery({
@@ -423,22 +442,49 @@ export default function SessionDetailPage() {
                   </div>
                 ) : (
                   <>
-                    <div className="flex gap-3">
+                    <div className="flex flex-col gap-3">
                       {userJoined ? (
-                        <Button
-                          size="lg"
-                          variant="outline"
-                          className="flex-1"
-                          onClick={() => cancelJoinMutation.mutate()}
-                          disabled={cancelJoinMutation.isPending}
-                        >
-                          <CheckCircle2 className="h-5 w-5 mr-2" />
-                          Joined
-                        </Button>
+                        <>
+                          {needsPayment ? (
+                            <Button
+                              size="lg"
+                              className="w-full"
+                              onClick={() => checkoutMutation.mutate()}
+                              disabled={checkoutMutation.isPending}
+                            >
+                              <CreditCard className="h-5 w-5 mr-2" />
+                              {checkoutMutation.isPending ? 'Processing...' : 'Confirm & Pay'}
+                            </Button>
+                          ) : paymentStatus === 'paid' ? (
+                            <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
+                              <CheckCircle2 className="h-6 w-6 text-green-600 mx-auto mb-2" />
+                              <p className="text-sm font-medium text-green-900">Payment Confirmed</p>
+                              <p className="text-xs text-green-700 mt-1">You're all set for this session!</p>
+                            </div>
+                          ) : (
+                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-center">
+                              <CheckCircle2 className="h-6 w-6 text-blue-600 mx-auto mb-2" />
+                              <p className="text-sm font-medium text-blue-900">Joined</p>
+                              {session?.isFree && (
+                                <p className="text-xs text-blue-700 mt-1">This session is free</p>
+                              )}
+                            </div>
+                          )}
+                          <Button
+                            size="lg"
+                            variant="outline"
+                            className="w-full"
+                            onClick={() => cancelJoinMutation.mutate()}
+                            disabled={cancelJoinMutation.isPending}
+                          >
+                            <XCircle className="h-5 w-5 mr-2" />
+                            Cancel Join
+                          </Button>
+                        </>
                       ) : (
                         <Button
                           size="lg"
-                          className="flex-1"
+                          className="w-full"
                           onClick={() => joinMutation.mutate()}
                           disabled={joinMutation.isPending || isFull}
                         >
