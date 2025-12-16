@@ -335,6 +335,34 @@ export const sessionService = {
     const result = await getSavedSessionsFn({})
     return result.data as any[]
   },
+
+  // Join a session
+  joinSession: async (sessionId: string) => {
+    const joinSessionFn = httpsCallable(functions, 'joinSession')
+    const result = await joinSessionFn({ sessionId })
+    return result.data as any
+  },
+
+  // Cancel join
+  cancelJoin: async (sessionId: string) => {
+    const cancelJoinFn = httpsCallable(functions, 'cancelJoin')
+    const result = await cancelJoinFn({ sessionId })
+    return result.data as any
+  },
+
+  // Get session attendees (chef view)
+  getSessionAttendees: async (sessionId: string) => {
+    const getSessionAttendeesFn = httpsCallable(functions, 'getSessionAttendees')
+    const result = await getSessionAttendeesFn({ sessionId })
+    return result.data as any[]
+  },
+
+  // Get user's joined sessions
+  getUserJoinedSessions: async () => {
+    const getUserJoinedSessionsFn = httpsCallable(functions, 'getUserJoinedSessions')
+    const result = await getUserJoinedSessionsFn({})
+    return result.data as any[]
+  },
 }
 
 export default {

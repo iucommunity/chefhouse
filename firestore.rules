@@ -53,6 +53,18 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
     
+    // Session Attendees
+    match /sessionAttendees/{attendeeId} {
+      // Anyone can read (for capacity checks)
+      allow read: if request.auth != null;
+      // Users can create their own attendance records
+      allow create: if request.auth != null && request.data.userId == request.auth.uid;
+      // Users can update their own attendance records
+      allow update: if request.auth != null && resource.data.userId == request.auth.uid;
+      // No delete - use status update instead
+      allow delete: if false;
+    }
+    
     // Temporary: Allow all access for development (remove in production)
     match /{document=**} {
       allow read, write: if request.time < timestamp.date(2026, 1, 14);

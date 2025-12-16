@@ -12,7 +12,9 @@ import {
   ChefHat,
   Sparkles,
   Bookmark,
-  BookmarkCheck
+  BookmarkCheck,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react'
 import { sessionService, chefProfileService } from '../services/firebase'
 import { auth } from '../config/firebase'
@@ -82,6 +84,43 @@ export default function SessionDetailPage() {
       toast.error(error.message || 'Failed to unsave session')
     },
   })
+
+  // Join/Cancel mutations
+  const joinMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Session ID required')
+      return await sessionService.joinSession(id)
+    },
+    onSuccess: () => {
+      toast.success('Successfully joined session!')
+      queryClient.invalidateQueries({ queryKey: ['session', id] })
+      queryClient.invalidateQueries({ queryKey: ['joinedSessions'] })
+    },
+    onError: (error: any) => {
+      toast.error(error.message || 'Failed to join session')
+    },
+  })
+
+  const cancelJoinMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Session ID required')
+      return await sessionService.cancelJoin(id)
+    },
+    onSuccess: () => {
+      toast.success('Join canceled')
+      queryClient.invalidateQueries({ queryKey: ['session', id] })
+      queryClient.invalidateQueries({ queryKey: ['joinedSessions'] })
+    },
+    onError: (error: any) => {
+      toast.error(error.message || 'Failed to cancel join')
+    },
+  })
+
+  const userJoined = session?.userJoined || false
+  const isFull = session?.isFull || false
+  const remainingSeats = session?.remainingSeats ?? 0
+  const attendeeCount = session?.attendeeCount ?? 0
+  const isOwner = auth.currentUser?.uid === session?.chefId
 
   if (isLoading) {
     return (
@@ -310,51 +349,129 @@ export default function SessionDetailPage() {
             </div>
           )}
 
+          {/* Attendees List (Chef View) */}
+          {isOwner && attendees && (
+            <div className="mb-6 pt-6 border-t border-gray-200">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <Users className="h-5 w-5 text-primary-500" />
+                  <h2 className="text-xl font-heading font-bold text-gray-900">
+                    Attendees
+                  </h2>
+                  <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-medium">
+                    {attendees.length}
+                  </span>
+                </div>
+              </div>
+              {attendees.length > 0 ? (
+                <div className="space-y-2">
+                  {attendees.map((attendee: any) => (
+                    <div
+                      key={attendee.userId}
+                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
+                    >
+                      <div>
+                        <p className="font-medium text-gray-900">{attendee.name}</p>
+                        <p className="text-sm text-gray-500">{attendee.email}</p>
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {attendee.joinedAt?.seconds
+                          ? new Date(attendee.joinedAt.seconds * 1000).toLocaleDateString()
+                          : 'Recently'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-gray-500 text-center py-4">
+                  No attendees yet
+                </p>
+              )}
+            </div>
+          )}
+
           {/* CTA */}
           <div className="pt-6 border-t border-gray-200 space-y-3">
             {auth.currentUser ? (
               <>
-                <div className="flex gap-3">
-                  <Button
-                    size="lg"
-                    className="flex-1"
-                    disabled
-                  >
-                    Join Session
-                  </Button>
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    onClick={() => {
-                      if (isSaved) {
-                        unsaveMutation.mutate()
-                      } else {
-                        saveMutation.mutate()
-                      }
-                    }}
-                    disabled={saveMutation.isPending || unsaveMutation.isPending}
-                  >
-                    {isSaved ? (
-                      <>
-                        <BookmarkCheck className="h-5 w-5 mr-2" />
-                        Saved
-                      </>
-                    ) : (
-                      <>
-                        <Bookmark className="h-5 w-5 mr-2" />
-                        Save
-                      </>
+                {isOwner ? (
+                  <div className="text-center py-4">
+                    <p className="text-gray-600 mb-2">This is your session</p>
+                    <Button
+                      variant="outline"
+                      onClick={() => navigate(`/chef/session/edit?id=${id}`)}
+                    >
+                      Manage Session
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex gap-3">
+                      {userJoined ? (
+                        <Button
+                          size="lg"
+                          variant="outline"
+                          className="flex-1"
+                          onClick={() => cancelJoinMutation.mutate()}
+                          disabled={cancelJoinMutation.isPending}
+                        >
+                          <CheckCircle2 className="h-5 w-5 mr-2" />
+                          Joined
+                        </Button>
+                      ) : (
+                        <Button
+                          size="lg"
+                          className="flex-1"
+                          onClick={() => joinMutation.mutate()}
+                          disabled={joinMutation.isPending || isFull}
+                        >
+                          {isFull ? (
+                            <>
+                              <XCircle className="h-5 w-5 mr-2" />
+                              Full
+                            </>
+                          ) : (
+                            'Join Session'
+                          )}
+                        </Button>
+                      )}
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        onClick={() => {
+                          if (isSaved) {
+                            unsaveMutation.mutate()
+                          } else {
+                            saveMutation.mutate()
+                          }
+                        }}
+                        disabled={saveMutation.isPending || unsaveMutation.isPending}
+                      >
+                        {isSaved ? (
+                          <>
+                            <BookmarkCheck className="h-5 w-5 mr-2" />
+                            Saved
+                          </>
+                        ) : (
+                          <>
+                            <Bookmark className="h-5 w-5 mr-2" />
+                            Save
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                    {session.isInviteOnly && (
+                      <p className="text-sm text-gray-500 text-center">
+                        This is an invite-only session
+                      </p>
                     )}
-                  </Button>
-                </div>
-                {session.isInviteOnly && (
-                  <p className="text-sm text-gray-500 text-center">
-                    This is an invite-only session
-                  </p>
+                    {isFull && !userJoined && (
+                      <p className="text-sm text-red-600 text-center">
+                        This session is full. You can save it to be notified if a spot opens.
+                      </p>
+                    )}
+                  </>
                 )}
-                <p className="text-xs text-gray-400 text-center">
-                  Booking functionality coming soon
-                </p>
               </>
             ) : (
               <>
@@ -366,7 +483,7 @@ export default function SessionDetailPage() {
                   Sign In to Join
                 </Button>
                 <p className="text-sm text-gray-500 text-center">
-                  Sign in to save sessions and join this experience
+                  Sign in to join sessions and save your favorites
                 </p>
               </>
             )}

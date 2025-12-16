@@ -95,6 +95,27 @@ export default function ProfilePage() {
               </Button>
             </div>
           )}
+          
+          {role === 'fan' && (
+            <div className="flex flex-wrap gap-3">
+              <Button
+                onClick={() => navigate('/joined')}
+                variant="outline"
+                className="w-full md:w-auto"
+              >
+                <Calendar className="h-4 w-4 mr-2" />
+                My Joined Sessions
+              </Button>
+              <Button
+                onClick={() => navigate('/saved')}
+                variant="outline"
+                className="w-full md:w-auto"
+              >
+                <Eye className="h-4 w-4 mr-2" />
+                Saved Sessions
+              </Button>
+            </div>
+          )}
         </motion.div>
 
         {/* Sessions List (Chef Only) */}

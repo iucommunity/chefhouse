@@ -32,6 +32,9 @@ interface SessionPreviewCardProps {
     chefTitle?: string
     avatarUrl?: string
   }
+  attendeeCount?: number
+  remainingSeats?: number
+  isFull?: boolean
 }
 
 const categoryLabels: Record<string, string> = {
@@ -64,6 +67,9 @@ export default function SessionPreviewCard({
   isFree,
   imageUrl,
   chef,
+  attendeeCount,
+  remainingSeats,
+  isFull,
 }: SessionPreviewCardProps) {
   // Parse start date
   let parsedDate: Date | null = null
@@ -187,7 +193,19 @@ export default function SessionPreviewCard({
 
             <div className="flex items-center gap-2 text-sm text-gray-600">
               <Users className="h-4 w-4 text-primary-500 flex-shrink-0" />
-              <span>Up to {maxGuests} guests</span>
+              <span>
+                {attendeeCount !== undefined 
+                  ? `${attendeeCount} / ${maxGuests} guests`
+                  : `Up to ${maxGuests} guests`}
+              </span>
+              {remainingSeats !== undefined && remainingSeats > 0 && (
+                <span className="text-xs text-green-600">
+                  ({remainingSeats} left)
+                </span>
+              )}
+              {isFull && (
+                <span className="text-xs text-red-600 font-medium">Full</span>
+              )}
             </div>
 
             <div className="flex items-center gap-2 text-sm font-medium text-gray-900">

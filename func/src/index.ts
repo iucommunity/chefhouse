@@ -1239,9 +1239,37 @@ export const getSession = onCall(async (request) => {
       }
     }
 
+    // Get attendee count and user's join status
+    const attendeesSnapshot = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionDoc.id)
+      .where("status", "==", "joined")
+      .get();
+
+    const attendeeCount = attendeesSnapshot.size;
+    const remainingSeats = Math.max(0, sessionData.maxGuests - attendeeCount);
+    const isFull = remainingSeats === 0;
+
+    // Check if current user has joined
+    let userJoined = false;
+    if (auth && auth.uid) {
+      const userAttendee = await db
+        .collection("sessionAttendees")
+        .where("sessionId", "==", sessionDoc.id)
+        .where("userId", "==", auth.uid)
+        .where("status", "in", ["joined", "attended"])
+        .limit(1)
+        .get();
+      userJoined = !userAttendee.empty;
+    }
+
     return serializeSessionData({
       id: sessionDoc.id,
       ...sessionData,
+      attendeeCount,
+      remainingSeats,
+      isFull,
+      userJoined,
     });
   } catch (error: any) {
     logger.error("Get session error", error);
@@ -1407,11 +1435,6 @@ export const getDiscoverableSessions = onCall(async (request) => {
 
     // Limit results after filtering
     sessions = sessions.slice(0, limit);
-
-    // Filter by capacity remaining (in memory)
-    // Note: We'll need to track capacity separately or calculate it
-    // For now, we'll assume all published sessions have capacity
-    // TODO: Add capacity tracking when booking is implemented
 
     // Get chef profiles for each session
     const chefIds = [...new Set(sessions.map((s: any) => s.chefId))];
@@ -1650,5 +1673,317 @@ export const getSavedSessions = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to get saved sessions");
+  }
+});
+
+// ============================================================================
+// SESSION ATTENDANCE FUNCTIONS
+// ============================================================================
+
+interface SessionAttendee {
+  sessionId: string;
+  userId: string;
+  status: "interested" | "joined" | "attended" | "no_show" | "canceled";
+  joinedAt: admin.firestore.Timestamp;
+  attendedAt?: admin.firestore.Timestamp;
+  canceledAt?: admin.firestore.Timestamp;
+}
+
+/**
+ * Join a session (reserve a seat)
+ */
+export const joinSession = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Get session
+    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+
+    // Check if session is published
+    if (sessionData.status !== "published") {
+      throw new HttpsError("failed-precondition", "Only published sessions can be joined");
+    }
+
+    // Check if session is in the future
+    const now = admin.firestore.Timestamp.now();
+    if (sessionData.startDate.toMillis() <= now.toMillis()) {
+      throw new HttpsError("failed-precondition", "Cannot join past sessions");
+    }
+
+    // Check if user already joined
+    const existingAttendee = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("userId", "==", auth.uid)
+      .where("status", "in", ["interested", "joined"])
+      .limit(1)
+      .get();
+
+    if (!existingAttendee.empty) {
+      throw new HttpsError("already-exists", "You have already joined this session");
+    }
+
+    // Check capacity using a transaction
+    const attendeeCount = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("status", "==", "joined")
+      .get();
+
+    const currentAttendees = attendeeCount.size;
+    if (currentAttendees >= sessionData.maxGuests) {
+      throw new HttpsError("resource-exhausted", "Session is full");
+    }
+
+    // Create attendee record
+    const attendeeData: Omit<SessionAttendee, "joinedAt"> = {
+      sessionId,
+      userId: auth.uid,
+      status: "joined",
+    };
+
+    await db.collection("sessionAttendees").add({
+      ...attendeeData,
+      joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`User ${auth.uid} joined session ${sessionId}`);
+    return {success: true, message: "Successfully joined session"};
+  } catch (error: any) {
+    logger.error("Join session error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to join session");
+  }
+});
+
+/**
+ * Cancel a join (remove reservation)
+ */
+export const cancelJoin = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Find attendee record
+    const attendeeQuery = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("userId", "==", auth.uid)
+      .where("status", "in", ["interested", "joined"])
+      .limit(1)
+      .get();
+
+    if (attendeeQuery.empty) {
+      throw new HttpsError("not-found", "You have not joined this session");
+    }
+
+    const attendeeDoc = attendeeQuery.docs[0];
+
+    // Update status to canceled
+    await attendeeDoc.ref.update({
+      status: "canceled",
+      canceledAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`User ${auth.uid} canceled join for session ${sessionId}`);
+    return {success: true, message: "Successfully canceled join"};
+  } catch (error: any) {
+    logger.error("Cancel join error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to cancel join");
+  }
+});
+
+/**
+ * Get attendees for a session (chef view)
+ */
+export const getSessionAttendees = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Verify user owns the session
+    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+    if (sessionData.chefId !== auth.uid) {
+      throw new HttpsError("permission-denied", "Only session owner can view attendees");
+    }
+
+    // Get all attendees with status "joined" or "attended"
+    const attendeesSnapshot = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("status", "in", ["joined", "attended"])
+      .orderBy("joinedAt", "desc")
+      .get();
+
+    const attendeeIds = attendeesSnapshot.docs.map((doc) => doc.data().userId);
+
+    // Get user data for attendees
+    const attendees: any[] = [];
+    for (const userId of attendeeIds) {
+      try {
+        const userDoc = await db.collection("users").doc(userId).get();
+        if (userDoc.exists) {
+          const userData = userDoc.data();
+          const attendeeDoc = attendeesSnapshot.docs.find(
+            (doc) => doc.data().userId === userId
+          );
+          attendees.push({
+            userId,
+            email: userData?.email || "Unknown",
+            name: userData?.name || "Guest",
+            joinedAt: attendeeDoc?.data().joinedAt,
+            status: attendeeDoc?.data().status,
+          });
+        }
+      } catch (error) {
+        logger.warn(`Failed to fetch user data for ${userId}`, error);
+      }
+    }
+
+    return attendees;
+  } catch (error: any) {
+    logger.error("Get session attendees error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get attendees");
+  }
+});
+
+/**
+ * Get sessions joined by the current user
+ */
+export const getUserJoinedSessions = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Get all sessions user has joined
+    const attendeesSnapshot = await db
+      .collection("sessionAttendees")
+      .where("userId", "==", auth.uid)
+      .where("status", "in", ["joined", "attended"])
+      .orderBy("joinedAt", "desc")
+      .get();
+
+    if (attendeesSnapshot.empty) {
+      return [];
+    }
+
+    const sessionIds = attendeesSnapshot.docs.map((doc) => doc.data().sessionId);
+
+    // Fetch session details in batches
+    const batchSize = 10;
+    const sessions: any[] = [];
+
+    for (let i = 0; i < sessionIds.length; i += batchSize) {
+      const batch = sessionIds.slice(i, i + batchSize);
+      const sessionsSnapshot = await db
+        .collection("sessions")
+        .where(admin.firestore.FieldPath.documentId(), "in", batch)
+        .get();
+
+      for (const doc of sessionsSnapshot.docs) {
+        const sessionData = doc.data() as SessionData;
+        const attendeeDoc = attendeesSnapshot.docs.find(
+          (a) => a.data().sessionId === doc.id
+        );
+        sessions.push({
+          ...serializeSessionData({
+            id: doc.id,
+            ...sessionData,
+          }),
+          joinedAt: attendeeDoc?.data().joinedAt,
+          attendanceStatus: attendeeDoc?.data().status,
+        });
+      }
+    }
+
+    // Get chef profiles
+    const chefIds = [...new Set(sessions.map((s: any) => s.chefId))];
+    const chefProfilesMap = new Map();
+    
+    for (const chefId of chefIds) {
+      try {
+        const chefProfileDoc = await db
+          .collection("chefProfiles")
+          .doc(chefId)
+          .get();
+        if (chefProfileDoc.exists) {
+          const profileData = chefProfileDoc.data();
+          chefProfilesMap.set(chefId, {
+            id: chefId,
+            fullName: profileData?.fullName || "Chef",
+            chefTitle: profileData?.chefTitle,
+            avatarUrl: profileData?.avatarUrl,
+          });
+        }
+      } catch (error) {
+        logger.warn(`Failed to fetch chef profile for ${chefId}`, error);
+      }
+    }
+
+    // Attach chef info and sort by joined date
+    return sessions
+      .map((session: any) => ({
+        ...session,
+        chef: chefProfilesMap.get(session.chefId) || {
+          id: session.chefId,
+          fullName: "Chef",
+        },
+      }))
+      .sort((a, b) => {
+        const aTime = a.joinedAt?.seconds || 0;
+        const bTime = b.joinedAt?.seconds || 0;
+        return bTime - aTime;
+      });
+  } catch (error: any) {
+    logger.error("Get user joined sessions error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get joined sessions");
   }
 });

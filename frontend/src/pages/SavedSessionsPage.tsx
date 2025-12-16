@@ -65,25 +65,28 @@ export default function SavedSessionsPage() {
             transition={{ delay: 0.1 }}
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
           >
-            {savedSessions.map((session: any) => (
-              <SessionPreviewCard
-                key={session.id}
-                id={session.id}
-                title={session.title}
-                purposeStatement={session.purposeStatement}
-                category={session.category}
-                startDate={session.startDate}
-                duration={session.duration}
-                locationType={session.locationType}
-                address={session.address}
-                maxGuests={session.maxGuests}
-                price={session.price}
-                currency={session.currency}
-                isFree={session.isFree}
-                imageUrl={session.imageUrl}
-                chef={session.chef}
-              />
-            ))}
+                {savedSessions.map((session: any) => (
+                  <SessionPreviewCard
+                    key={session.id}
+                    id={session.id}
+                    title={session.title}
+                    purposeStatement={session.purposeStatement}
+                    category={session.category}
+                    startDate={session.startDate}
+                    duration={session.duration}
+                    locationType={session.locationType}
+                    address={session.address}
+                    maxGuests={session.maxGuests}
+                    price={session.price}
+                    currency={session.currency}
+                    isFree={session.isFree}
+                    imageUrl={session.imageUrl}
+                    chef={session.chef}
+                    attendeeCount={session.attendeeCount}
+                    remainingSeats={session.remainingSeats}
+                    isFull={session.isFull}
+                  />
+                ))}
           </motion.div>
         ) : (
           <motion.div

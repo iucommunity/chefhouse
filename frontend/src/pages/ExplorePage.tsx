@@ -206,6 +206,9 @@ export default function ExplorePage() {
                 isFree={session.isFree}
                 imageUrl={session.imageUrl}
                 chef={session.chef}
+                attendeeCount={session.attendeeCount}
+                remainingSeats={session.remainingSeats}
+                isFull={session.isFull}
               />
             ))}
           </motion.div>
