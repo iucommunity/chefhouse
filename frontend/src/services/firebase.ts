@@ -365,11 +365,43 @@ export const sessionService = {
   },
 }
 
+// Payment Service
+export const paymentService = {
+  // Create checkout session
+  createCheckoutSession: async (sessionId: string, attendanceId: string) => {
+    const createCheckoutSessionFn = httpsCallable(functions, 'createCheckoutSession')
+    const result = await createCheckoutSessionFn({ sessionId, attendanceId })
+    return result.data as { checkoutUrl: string; paymentId: string }
+  },
+
+  // Get payment details
+  getPayment: async (paymentId: string) => {
+    const getPaymentFn = httpsCallable(functions, 'getPayment')
+    const result = await getPaymentFn({ paymentId })
+    return result.data as any
+  },
+
+  // Get user payments
+  getUserPayments: async (role?: 'payer' | 'chef') => {
+    const getUserPaymentsFn = httpsCallable(functions, 'getUserPayments')
+    const result = await getUserPaymentsFn({ role })
+    return result.data as any[]
+  },
+
+  // Process refund
+  processRefund: async (paymentId: string, reason?: string) => {
+    const processRefundFn = httpsCallable(functions, 'processRefund')
+    const result = await processRefundFn({ paymentId, reason })
+    return result.data as { success: boolean; refundId: string }
+  },
+}
+
 export default {
   auth: authService,
   firestore: firestoreService,
   storage: storageService,
   chefProfile: chefProfileService,
   session: sessionService,
+  payment: paymentService,
 }
 

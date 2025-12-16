@@ -65,6 +65,17 @@ service cloud.firestore {
       allow delete: if false;
     }
     
+    // Payments (read-heavy, write-protected)
+    match /payments/{paymentId} {
+      // Users can read their own payments (as payer or chef)
+      allow read: if request.auth != null && (
+        resource.data.payerId == request.auth.uid ||
+        resource.data.chefId == request.auth.uid
+      );
+      // No client writes - only server can write payments
+      allow write: if false;
+    }
+    
     // Temporary: Allow all access for development (remove in production)
     match /{document=**} {
       allow read, write: if request.time < timestamp.date(2026, 1, 14);

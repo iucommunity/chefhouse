@@ -6,8 +6,10 @@
 
 import {setGlobalOptions} from "firebase-functions/v2";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
+import {onRequest} from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import * as admin from "firebase-admin";
+import Stripe from "stripe";
 import emailService from "./services/emailService";
 
 // Initialize Firebase Admin
@@ -17,6 +19,14 @@ if (!admin.apps.length) {
 
 const db = admin.firestore();
 const auth = admin.auth();
+
+// Initialize Stripe
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "", {
+  apiVersion: "2024-12-18.acacia",
+});
+
+// Platform fee percentage (e.g., 10% = 0.10)
+const PLATFORM_FEE_PERCENTAGE = 0.10;
 
 // Set global options for all functions
 setGlobalOptions({
@@ -1250,8 +1260,12 @@ export const getSession = onCall(async (request) => {
     const remainingSeats = Math.max(0, sessionData.maxGuests - attendeeCount);
     const isFull = remainingSeats === 0;
 
-    // Check if current user has joined
+    // Check if current user has joined and get attendance/payment info
     let userJoined = false;
+    let attendanceId: string | undefined;
+    let paymentId: string | undefined;
+    let paymentStatus: string | undefined;
+    
     if (auth && auth.uid) {
       const userAttendee = await db
         .collection("sessionAttendees")
@@ -1260,7 +1274,22 @@ export const getSession = onCall(async (request) => {
         .where("status", "in", ["joined", "attended"])
         .limit(1)
         .get();
-      userJoined = !userAttendee.empty;
+      
+      if (!userAttendee.empty) {
+        userJoined = true;
+        const attendeeData = userAttendee.docs[0].data() as SessionAttendee;
+        attendanceId = userAttendee.docs[0].id;
+        paymentId = attendeeData.paymentId;
+        
+        // Get payment status if payment exists
+        if (paymentId) {
+          const paymentDoc = await db.collection("payments").doc(paymentId).get();
+          if (paymentDoc.exists) {
+            const paymentData = paymentDoc.data() as PaymentData;
+            paymentStatus = paymentData.status;
+          }
+        }
+      }
     }
 
     return serializeSessionData({
@@ -1270,6 +1299,9 @@ export const getSession = onCall(async (request) => {
       remainingSeats,
       isFull,
       userJoined,
+      attendanceId,
+      paymentId,
+      paymentStatus,
     });
   } catch (error: any) {
     logger.error("Get session error", error);
@@ -1687,6 +1719,30 @@ interface SessionAttendee {
   joinedAt: admin.firestore.Timestamp;
   attendedAt?: admin.firestore.Timestamp;
   canceledAt?: admin.firestore.Timestamp;
+  paymentId?: string; // Link to payment document
+}
+
+interface PaymentData {
+  payerId: string; // Fan who paid
+  chefId: string; // Chef receiving payment
+  sessionId: string;
+  attendanceId: string; // Reference to sessionAttendees document
+  amount: {
+    basePrice: number; // Session price
+    platformFee: number; // Platform fee amount
+    totalAmount: number; // Total charged
+    currency: string;
+  };
+  status: "created" | "pending" | "paid" | "refunded" | "failed";
+  stripeCheckoutSessionId?: string;
+  stripePaymentIntentId?: string;
+  stripeRefundId?: string;
+  createdAt: admin.firestore.Timestamp;
+  paidAt?: admin.firestore.Timestamp;
+  refundedAt?: admin.firestore.Timestamp;
+  refundReason?: string;
+  chefPayoutStatus?: "pending_payout" | "paid_out";
+  chefPayoutAmount?: number;
 }
 
 /**
@@ -1985,5 +2041,529 @@ export const getUserJoinedSessions = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to get joined sessions");
+  }
+});
+
+// ============================================================================
+// PAYMENT FUNCTIONS
+// ============================================================================
+
+interface PaymentData {
+  payerId: string; // Fan who paid
+  chefId: string; // Chef receiving payment
+  sessionId: string;
+  attendanceId: string; // Reference to sessionAttendees document
+  amount: {
+    basePrice: number; // Session price
+    platformFee: number; // Platform fee amount
+    totalAmount: number; // Total charged
+    currency: string;
+  };
+  status: "created" | "pending" | "paid" | "refunded" | "failed";
+  stripeCheckoutSessionId?: string;
+  stripePaymentIntentId?: string;
+  stripeRefundId?: string;
+  createdAt: admin.firestore.Timestamp;
+  paidAt?: admin.firestore.Timestamp;
+  refundedAt?: admin.firestore.Timestamp;
+  refundReason?: string;
+  chefPayoutStatus?: "pending_payout" | "paid_out";
+  chefPayoutAmount?: number;
+}
+
+/**
+ * Create Stripe checkout session for a session attendance
+ */
+export const createCheckoutSession = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId, attendanceId} = request.data as {sessionId: string; attendanceId: string};
+
+    if (!sessionId || !attendanceId) {
+      throw new HttpsError("invalid-argument", "Session ID and Attendance ID are required");
+    }
+
+    // Validate attendance exists and belongs to user
+    const attendanceDoc = await db.collection("sessionAttendees").doc(attendanceId).get();
+    if (!attendanceDoc.exists) {
+      throw new HttpsError("not-found", "Attendance record not found");
+    }
+
+    const attendanceData = attendanceDoc.data() as SessionAttendee;
+    if (attendanceData.userId !== auth.uid) {
+      throw new HttpsError("permission-denied", "Attendance does not belong to you");
+    }
+
+    if (attendanceData.status !== "joined") {
+      throw new HttpsError("failed-precondition", "Only joined sessions can be paid for");
+    }
+
+    // Check if payment already exists
+    if (attendanceData.paymentId) {
+      const existingPayment = await db.collection("payments").doc(attendanceData.paymentId).get();
+      if (existingPayment.exists) {
+        const paymentData = existingPayment.data() as PaymentData;
+        if (paymentData.status === "paid") {
+          throw new HttpsError("already-exists", "Payment already completed");
+        }
+        if (paymentData.status === "pending") {
+          // Return existing checkout session
+          if (paymentData.stripeCheckoutSessionId) {
+            const session = await stripe.checkout.sessions.retrieve(
+              paymentData.stripeCheckoutSessionId
+            );
+            return {checkoutUrl: session.url};
+          }
+        }
+      }
+    }
+
+    // Get session details
+    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+    if (sessionData.status !== "published") {
+      throw new HttpsError("failed-precondition", "Only published sessions can be paid for");
+    }
+
+    // Check if session is still in the future
+    const now = admin.firestore.Timestamp.now();
+    if (sessionData.startDate.toMillis() <= now.toMillis()) {
+      throw new HttpsError("failed-precondition", "Cannot pay for past sessions");
+    }
+
+    // Validate session has a price
+    if (sessionData.isFree) {
+      throw new HttpsError("failed-precondition", "This session is free");
+    }
+
+    if (!sessionData.price || sessionData.price <= 0) {
+      throw new HttpsError("failed-precondition", "Session price is invalid");
+    }
+
+    // Calculate amounts (server-side only)
+    const basePrice = sessionData.price;
+    const platformFee = Math.round(basePrice * PLATFORM_FEE_PERCENTAGE * 100) / 100; // Round to 2 decimals
+    const totalAmount = basePrice + platformFee;
+    const currency = sessionData.currency || "usd";
+
+    // Get chef profile for display
+    const chefProfileDoc = await db.collection("chefProfiles").doc(sessionData.chefId).get();
+    const chefName = chefProfileDoc.exists
+      ? chefProfileDoc.data()?.fullName || "Chef"
+      : "Chef";
+
+    // Create payment record first
+    const paymentData: Omit<PaymentData, "createdAt"> = {
+      payerId: auth.uid,
+      chefId: sessionData.chefId,
+      sessionId,
+      attendanceId,
+      amount: {
+        basePrice,
+        platformFee,
+        totalAmount,
+        currency,
+      },
+      status: "created",
+      chefPayoutStatus: "pending_payout",
+      chefPayoutAmount: basePrice - platformFee,
+    };
+
+    const paymentRef = db.collection("payments").doc();
+    await paymentRef.set({
+      ...paymentData,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Create Stripe checkout session
+    const checkoutSession = await stripe.checkout.sessions.create({
+      payment_method_types: ["card"],
+      line_items: [
+        {
+          price_data: {
+            currency: currency.toLowerCase(),
+            product_data: {
+              name: sessionData.title,
+              description: `Session with ${chefName} on ${sessionData.startDate
+                .toDate()
+                .toLocaleDateString()}`,
+              images: sessionData.imageUrl ? [sessionData.imageUrl] : undefined,
+            },
+            unit_amount: Math.round(totalAmount * 100), // Convert to cents
+          },
+          quantity: 1,
+        },
+      ],
+      mode: "payment",
+      success_url: `${process.env.FRONTEND_URL || "http://localhost:5173"}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${process.env.FRONTEND_URL || "http://localhost:5173"}/session/${sessionId}?canceled=true`,
+      metadata: {
+        userId: auth.uid,
+        sessionId,
+        attendanceId,
+        chefId: sessionData.chefId,
+        paymentId: paymentRef.id,
+      },
+      customer_email: auth.token.email || undefined,
+    });
+
+    // Update payment with Stripe session ID
+    await paymentRef.update({
+      stripeCheckoutSessionId: checkoutSession.id,
+      status: "pending",
+    });
+
+    // Update attendance with payment ID
+    await attendanceDoc.ref.update({
+      paymentId: paymentRef.id,
+    });
+
+    logger.info(`Created checkout session ${checkoutSession.id} for payment ${paymentRef.id}`);
+
+    return {checkoutUrl: checkoutSession.url, paymentId: paymentRef.id};
+  } catch (error: any) {
+    logger.error("Create checkout session error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    if (error.type === "StripeInvalidRequestError") {
+      throw new HttpsError("invalid-argument", error.message || "Invalid payment request");
+    }
+    throw new HttpsError("internal", error.message || "Failed to create checkout session");
+  }
+});
+
+/**
+ * Stripe webhook handler for payment confirmation
+ */
+export const stripeWebhook = onRequest(
+  {
+    cors: true,
+    maxInstances: 10,
+  },
+  async (req, res) => {
+    const sig = req.headers["stripe-signature"];
+
+    if (!sig) {
+      logger.error("Missing Stripe signature");
+      res.status(400).send("Missing signature");
+      return;
+    }
+
+    let event: Stripe.Event;
+
+    try {
+      const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+      if (!webhookSecret) {
+        throw new Error("STRIPE_WEBHOOK_SECRET not set");
+      }
+
+      event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
+    } catch (err: any) {
+      logger.error("Webhook signature verification failed", err.message);
+      res.status(400).send(`Webhook Error: ${err.message}`);
+      return;
+    }
+
+    // Handle the event
+    if (event.type === "checkout.session.completed") {
+      const session = event.data.object as Stripe.Checkout.Session;
+
+      try {
+        // Get payment from metadata
+        const paymentId = session.metadata?.paymentId;
+        if (!paymentId) {
+          logger.error("Payment ID missing from checkout session metadata");
+          res.status(200).send("OK");
+          return;
+        }
+
+        const paymentDoc = await db.collection("payments").doc(paymentId).get();
+        if (!paymentDoc.exists) {
+          logger.error(`Payment ${paymentId} not found`);
+          res.status(200).send("OK");
+          return;
+        }
+
+        const paymentData = paymentDoc.data() as PaymentData;
+
+        // Idempotency check
+        if (paymentData.status === "paid") {
+          logger.info(`Payment ${paymentId} already marked as paid`);
+          res.status(200).send("OK");
+          return;
+        }
+
+        // Update payment status
+        await paymentDoc.ref.update({
+          status: "paid",
+          paidAt: admin.firestore.FieldValue.serverTimestamp(),
+          stripePaymentIntentId: session.payment_intent as string,
+        });
+
+        // Update attendance status (keep as "joined" but mark as paid)
+        const attendanceDoc = await db
+          .collection("sessionAttendees")
+          .doc(paymentData.attendanceId)
+          .get();
+        if (attendanceDoc.exists) {
+          await attendanceDoc.ref.update({
+            // Status remains "joined" - payment is separate
+          });
+        }
+
+        logger.info(`Payment ${paymentId} confirmed for user ${paymentData.payerId}`);
+      } catch (error: any) {
+        logger.error("Error processing checkout.session.completed", error);
+        // Don't fail the webhook - Stripe will retry
+      }
+    } else if (event.type === "charge.refunded") {
+      const charge = event.data.object as Stripe.Charge;
+
+      try {
+        // Find payment by payment intent
+        const paymentQuery = await db
+          .collection("payments")
+          .where("stripePaymentIntentId", "==", charge.payment_intent as string)
+          .limit(1)
+          .get();
+
+        if (!paymentQuery.empty) {
+          const paymentDoc = paymentQuery.docs[0];
+          const paymentData = paymentDoc.data() as PaymentData;
+
+          if (paymentData.status !== "refunded") {
+            await paymentDoc.ref.update({
+              status: "refunded",
+              refundedAt: admin.firestore.FieldValue.serverTimestamp(),
+              stripeRefundId: charge.refunds.data[0]?.id,
+              refundReason: "Stripe refund",
+            });
+
+            // Update attendance - release seat
+            const attendanceDoc = await db
+              .collection("sessionAttendees")
+              .doc(paymentData.attendanceId)
+              .get();
+            if (attendanceDoc.exists) {
+              await attendanceDoc.ref.update({
+                status: "canceled",
+                canceledAt: admin.firestore.FieldValue.serverTimestamp(),
+              });
+            }
+
+            logger.info(`Payment ${paymentDoc.id} refunded`);
+          }
+        }
+      } catch (error: any) {
+        logger.error("Error processing charge.refunded", error);
+      }
+    }
+
+    res.status(200).send("OK");
+  }
+);
+
+/**
+ * Process refund for a payment
+ */
+export const processRefund = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {paymentId, reason} = request.data as {paymentId: string; reason?: string};
+
+    if (!paymentId) {
+      throw new HttpsError("invalid-argument", "Payment ID is required");
+    }
+
+    // Get payment
+    const paymentDoc = await db.collection("payments").doc(paymentId).get();
+    if (!paymentDoc.exists) {
+      throw new HttpsError("not-found", "Payment not found");
+    }
+
+    const paymentData = paymentDoc.data() as PaymentData;
+
+    // Check permissions: payer or chef can refund
+    if (paymentData.payerId !== auth.uid && paymentData.chefId !== auth.uid) {
+      throw new HttpsError("permission-denied", "You don't have permission to refund this payment");
+    }
+
+    if (paymentData.status !== "paid") {
+      throw new HttpsError("failed-precondition", "Only paid payments can be refunded");
+    }
+
+    if (!paymentData.stripePaymentIntentId) {
+      throw new HttpsError("failed-precondition", "Payment intent not found");
+    }
+
+    // Get session to check cancellation policy
+    const sessionDoc = await db.collection("sessions").doc(paymentData.sessionId).get();
+    if (sessionDoc.exists) {
+      const sessionData = sessionDoc.data() as SessionData;
+      const sessionStart = sessionData.startDate.toMillis();
+      const now = Date.now();
+      const hoursUntilSession = (sessionStart - now) / (1000 * 60 * 60);
+
+      // Example: Full refund if more than 48 hours before session
+      if (hoursUntilSession < 48 && paymentData.payerId === auth.uid) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Refunds are only available more than 48 hours before the session"
+        );
+      }
+    }
+
+    // Process refund via Stripe
+    const refund = await stripe.refunds.create({
+      payment_intent: paymentData.stripePaymentIntentId,
+      reason: reason || "requested_by_customer",
+    });
+
+    // Update payment status
+    await paymentDoc.ref.update({
+      status: "refunded",
+      refundedAt: admin.firestore.FieldValue.serverTimestamp(),
+      stripeRefundId: refund.id,
+      refundReason: reason || "Requested refund",
+    });
+
+    // Update attendance - release seat
+    const attendanceDoc = await db
+      .collection("sessionAttendees")
+      .doc(paymentData.attendanceId)
+      .get();
+    if (attendanceDoc.exists) {
+      await attendanceDoc.ref.update({
+        status: "canceled",
+        canceledAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      // Decrement session capacity
+      await db
+        .collection("sessions")
+        .doc(paymentData.sessionId)
+        .update({
+          currentAttendees: admin.firestore.FieldValue.increment(-1),
+        });
+    }
+
+    logger.info(`Refund processed for payment ${paymentId}`);
+
+    return {success: true, refundId: refund.id};
+  } catch (error: any) {
+    logger.error("Process refund error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    if (error.type === "StripeInvalidRequestError") {
+      throw new HttpsError("invalid-argument", error.message || "Invalid refund request");
+    }
+    throw new HttpsError("internal", error.message || "Failed to process refund");
+  }
+});
+
+/**
+ * Get payment details for a user
+ */
+export const getPayment = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {paymentId} = request.data as {paymentId: string};
+
+    if (!paymentId) {
+      throw new HttpsError("invalid-argument", "Payment ID is required");
+    }
+
+    const paymentDoc = await db.collection("payments").doc(paymentId).get();
+    if (!paymentDoc.exists) {
+      throw new HttpsError("not-found", "Payment not found");
+    }
+
+    const paymentData = paymentDoc.data() as PaymentData;
+
+    // Check permissions: payer or chef can view
+    if (paymentData.payerId !== auth.uid && paymentData.chefId !== auth.uid) {
+      throw new HttpsError("permission-denied", "You don't have permission to view this payment");
+    }
+
+    return {
+      id: paymentDoc.id,
+      ...paymentData,
+      createdAt: paymentData.createdAt,
+      paidAt: paymentData.paidAt,
+      refundedAt: paymentData.refundedAt,
+    };
+  } catch (error: any) {
+    logger.error("Get payment error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get payment");
+  }
+});
+
+/**
+ * Get all payments for a user (as payer or chef)
+ */
+export const getUserPayments = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {role} = request.data as {role?: "payer" | "chef"};
+
+    let paymentsQuery: admin.firestore.Query;
+
+    if (role === "chef") {
+      paymentsQuery = db
+        .collection("payments")
+        .where("chefId", "==", auth.uid)
+        .orderBy("createdAt", "desc");
+    } else {
+      paymentsQuery = db
+        .collection("payments")
+        .where("payerId", "==", auth.uid)
+        .orderBy("createdAt", "desc");
+    }
+
+    const paymentsSnapshot = await paymentsQuery.limit(50).get();
+
+    const payments = paymentsSnapshot.docs.map((doc) => {
+      const data = doc.data() as PaymentData;
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt,
+        paidAt: data.paidAt,
+        refundedAt: data.refundedAt,
+      };
+    });
+
+    return payments;
+  } catch (error: any) {
+    logger.error("Get user payments error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get payments");
   }
 });

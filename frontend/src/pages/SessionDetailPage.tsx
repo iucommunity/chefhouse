@@ -16,7 +16,7 @@ import {
   CheckCircle2,
   XCircle
 } from 'lucide-react'
-import { sessionService, chefProfileService } from '../services/firebase'
+import { sessionService, chefProfileService, paymentService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import Button from '../components/ui/Button'
 import toast from 'react-hot-toast'
