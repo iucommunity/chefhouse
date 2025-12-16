@@ -1364,21 +1364,23 @@ export const getDiscoverableSessions = onCall(async (request) => {
       query = query.where("startDate", "<=", oneWeekFromNow) as any;
     } else if (timeFilter === "thisMonth") {
       query = query.where("startDate", "<=", oneMonthFromNow) as any;
+    } else if (timeFilter === "later") {
+      // "later" means after this month (more than one month away)
+      query = query.where("startDate", ">", oneMonthFromNow) as any;
     }
-    // "later" means no upper bound, just > now
+    // If no time filter, show all future sessions (> now, which is already set)
 
     // Apply category filter
     if (categoryFilter) {
       query = query.where("category", "==", categoryFilter) as any;
     }
 
-    // Apply skill level filter
-    if (skillLevelFilter) {
-      query = query.where("skillLevel", "==", skillLevelFilter) as any;
-    }
+    // Note: We don't apply skill level filter in the query
+    // Instead, we'll filter in memory to handle "all" sessions correctly
+    // This allows sessions with skillLevel="all" to appear for any filter
 
     // Order by start date (earliest first)
-    query = query.orderBy("startDate", "asc").limit(limit) as any;
+    query = query.orderBy("startDate", "asc").limit(limit * 2) as any; // Fetch more to account for filtering
 
     const snapshot = await query.get();
 
@@ -1387,6 +1389,14 @@ export const getDiscoverableSessions = onCall(async (request) => {
       ...doc.data(),
     }));
 
+    // Filter by skill level in memory
+    // Sessions with skillLevel="all" should appear for any filter
+    if (skillLevelFilter) {
+      sessions = sessions.filter((s: any) => 
+        s.skillLevel === skillLevelFilter || s.skillLevel === "all"
+      );
+    }
+
     // Filter by location (city) in memory if provided
     // Note: We can't query nested address fields efficiently, so filter in memory
     if (city) {
@@ -1394,6 +1404,9 @@ export const getDiscoverableSessions = onCall(async (request) => {
         s.address?.city?.toLowerCase().includes(city.toLowerCase())
       );
     }
+
+    // Limit results after filtering
+    sessions = sessions.slice(0, limit);
 
     // Filter by capacity remaining (in memory)
     // Note: We'll need to track capacity separately or calculate it

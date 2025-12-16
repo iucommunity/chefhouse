@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Home, Compass, Heart, User } from 'lucide-react'
+import { Home, Compass, Heart, User, BookmarkCheck } from 'lucide-react'
 import { motion } from 'framer-motion'
 
 export default function BottomNav() {
@@ -9,7 +9,7 @@ export default function BottomNav() {
   const navItems = [
     { path: '/', icon: Home, label: 'Home' },
     { path: '/explore', icon: Compass, label: 'Explore' },
-    { path: '/feed', icon: Heart, label: 'Feed' },
+    { path: '/saved', icon: BookmarkCheck, label: 'Saved' },
     { path: '/profile', icon: User, label: 'Profile' },
   ]
 
