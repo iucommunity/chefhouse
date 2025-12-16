@@ -22,7 +22,7 @@ const auth = admin.auth();
 
 // Initialize Stripe
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "", {
-  apiVersion: "2024-12-18.acacia",
+  apiVersion: "2025-02-24.acacia",
 });
 
 // Platform fee percentage (e.g., 10% = 0.10)
@@ -2344,7 +2344,7 @@ export const stripeWebhook = onRequest(
             await paymentDoc.ref.update({
               status: "refunded",
               refundedAt: admin.firestore.FieldValue.serverTimestamp(),
-              stripeRefundId: charge.refunds.data[0]?.id,
+              stripeRefundId: charge.refunds?.data?.[0]?.id || undefined,
               refundReason: "Stripe refund",
             });
 
@@ -2429,7 +2429,7 @@ export const processRefund = onCall(async (request) => {
     // Process refund via Stripe
     const refund = await stripe.refunds.create({
       payment_intent: paymentData.stripePaymentIntentId,
-      reason: reason || "requested_by_customer",
+      reason: (reason as Stripe.RefundCreateParams.Reason) || "requested_by_customer",
     });
 
     // Update payment status
