@@ -269,20 +269,21 @@ export default function ExperienceCreatePage() {
         }
       }
 
-      // Combine date and time
-      let startDate = null
+      // Combine date and time - only include if both are provided
+      let startDate = undefined // Use undefined so it's not included if not provided
       if (formData.startDate && formData.startTime) {
         const dateTime = new Date(`${formData.startDate}T${formData.startTime}`)
         // Send as ISO string, backend will convert to Timestamp
         startDate = dateTime.toISOString()
       }
+      // If editing and date/time not provided, don't include startDate in update
+      // This preserves the existing date
 
       const cleanedData: any = {
         title: (formData.title as string)?.trim() || null,
         purposeStatement: (formData.purposeStatement as string)?.trim() || null,
         category: formData.category || 'dinner',
         skillLevel: formData.skillLevel || 'all',
-        startDate: startDate || null,
         duration: formData.duration || 120,
         locationType: formData.locationType || 'chef_provided',
         address: formData.address || null,
@@ -296,6 +297,11 @@ export default function ExperienceCreatePage() {
         whatMakesItUnique: (formData.whatMakesItUnique as string)?.trim() || null,
         whatGuestsWillLearn: (formData.whatGuestsWillLearn as string)?.trim() || null,
         imageUrl,
+      }
+
+      // Only include startDate if it was provided
+      if (startDate !== undefined) {
+        cleanedData.startDate = startDate
       }
 
       if (isEditMode && experienceId) {
