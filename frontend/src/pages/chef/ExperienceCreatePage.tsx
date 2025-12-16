@@ -106,7 +106,7 @@ export default function ExperienceCreatePage() {
   })
 
   // Get existing experience if editing
-  const { data: existingExperience, isLoading: isLoadingExperience } = useQuery({
+  const { data: existingExperience, isLoading: isLoadingExperience, refetch: refetchExperience } = useQuery({
     queryKey: ['experience', experienceId],
     queryFn: async () => {
       if (!experienceId) return null
@@ -141,15 +141,22 @@ export default function ExperienceCreatePage() {
       // Handle Firestore Timestamp - it comes as an object with seconds/nanoseconds
       let startDate: Date | null = null
       if (existingExperience.startDate) {
-        if (typeof existingExperience.startDate === 'object' && 'seconds' in existingExperience.startDate) {
-          // Firestore Timestamp object
-          const timestamp = existingExperience.startDate as { seconds: number; nanoseconds?: number }
-          startDate = new Date(timestamp.seconds * 1000 + (timestamp.nanoseconds || 0) / 1000000)
-        } else if (existingExperience.startDate.toDate && typeof existingExperience.startDate.toDate === 'function') {
-          // Firestore Timestamp with toDate method
-          startDate = existingExperience.startDate.toDate()
-        } else if (existingExperience.startDate instanceof Date) {
-          startDate = existingExperience.startDate
+        try {
+          if (typeof existingExperience.startDate === 'object' && 'seconds' in existingExperience.startDate) {
+            // Firestore Timestamp object
+            const timestamp = existingExperience.startDate as { seconds: number; nanoseconds?: number }
+            startDate = new Date(timestamp.seconds * 1000 + (timestamp.nanoseconds || 0) / 1000000)
+          } else if (existingExperience.startDate.toDate && typeof existingExperience.startDate.toDate === 'function') {
+            // Firestore Timestamp with toDate method
+            startDate = existingExperience.startDate.toDate()
+          } else if (existingExperience.startDate instanceof Date) {
+            startDate = existingExperience.startDate
+          } else if (typeof existingExperience.startDate === 'string') {
+            // If it's already a string (ISO format), parse it
+            startDate = new Date(existingExperience.startDate)
+          }
+        } catch (error) {
+          console.error('Error parsing startDate:', error, existingExperience.startDate)
         }
       }
       
@@ -157,8 +164,15 @@ export default function ExperienceCreatePage() {
       setValue('purposeStatement', existingExperience.purposeStatement || '')
       setValue('category', existingExperience.category || 'dinner')
       setValue('skillLevel', existingExperience.skillLevel || 'all')
-      setValue('startDate', startDate ? startDate.toISOString().split('T')[0] : '')
-      setValue('startTime', startDate ? startDate.toTimeString().slice(0, 5) : '')
+      // Always set date/time if we have a valid date
+      if (startDate && !isNaN(startDate.getTime())) {
+        setValue('startDate', startDate.toISOString().split('T')[0])
+        setValue('startTime', startDate.toTimeString().slice(0, 5))
+      } else {
+        // Clear if no valid date
+        setValue('startDate', '')
+        setValue('startTime', '')
+      }
       setValue('duration', existingExperience.duration || 120)
       setValue('locationType', existingExperience.locationType || 'chef_provided')
       setValue('address', existingExperience.address || {})
@@ -200,8 +214,12 @@ export default function ExperienceCreatePage() {
     mutationFn: async ({ experienceId, data }: { experienceId: string; data: any }) => {
       return await experienceService.updateExperience(experienceId, data)
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('Experience saved!')
+      // Refetch to get latest data including date/time
+      if (experienceId && isEditMode) {
+        await refetchExperience()
+      }
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to save experience')
@@ -213,11 +231,15 @@ export default function ExperienceCreatePage() {
     mutationFn: async (experienceId: string) => {
       return await experienceService.publishExperience(experienceId)
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('Experience published! It\'s now visible to guests.')
-      // Refetch experience to update status
-      if (experienceId) {
-        window.location.reload()
+      // Refetch experience to update status and get latest data
+      if (experienceId && isEditMode) {
+        await refetchExperience()
+        // Navigate to profile to see all experiences
+        setTimeout(() => {
+          navigate('/profile')
+        }, 1000)
       }
     },
     onError: (error: any) => {
