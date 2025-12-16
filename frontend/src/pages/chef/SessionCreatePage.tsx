@@ -15,7 +15,8 @@ import {
   DollarSign,
   BookOpen,
   Lightbulb,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ArrowLeft
 } from 'lucide-react'
 import { sessionService, storageService } from '../../services/firebase'
 import { auth } from '../../config/firebase'
@@ -465,6 +466,17 @@ export default function SessionCreatePage() {
         >
           {/* Header */}
           <div className="border-b border-gray-200 px-8 py-6">
+            <div className="flex items-center gap-4 mb-4">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(-1)}
+                className="flex items-center gap-2"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Back
+              </Button>
+            </div>
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="text-3xl font-heading font-bold text-gray-900">

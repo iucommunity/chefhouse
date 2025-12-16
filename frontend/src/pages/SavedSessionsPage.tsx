@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { BookmarkCheck, Sparkles } from 'lucide-react'
+import { BookmarkCheck, Sparkles, ArrowLeft } from 'lucide-react'
 import { sessionService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import { useNavigate } from 'react-router-dom'
@@ -39,6 +39,17 @@ export default function SavedSessionsPage() {
           animate={{ opacity: 1, y: 0 }}
           className="mb-8"
         >
+          <div className="flex items-center gap-4 mb-4">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(-1)}
+              className="flex items-center gap-2"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back
+            </Button>
+          </div>
           <div className="flex items-center gap-3 mb-2">
             <BookmarkCheck className="h-8 w-8 text-primary-500" />
             <h1 className="text-4xl font-heading font-bold text-gray-900">
