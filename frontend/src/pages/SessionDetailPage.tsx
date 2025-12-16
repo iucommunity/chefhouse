@@ -1,4 +1,5 @@
 import { useParams, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { 
@@ -92,10 +93,24 @@ export default function SessionDetailPage() {
       if (!id) throw new Error('Session ID required')
       return await sessionService.joinSession(id)
     },
-    onSuccess: () => {
+    onSuccess: async (data: any) => {
       toast.success('Successfully joined session!')
+      // If attendanceId is returned, update the session query cache directly
+      if (data?.attendanceId) {
+        queryClient.setQueryData(['session', id], (old: any) => {
+          if (old) {
+            return { ...old, attendanceId: data.attendanceId, userJoined: true }
+          }
+          return old
+        })
+      }
+      // Invalidate and refetch to get full session data
       queryClient.invalidateQueries({ queryKey: ['session', id] })
       queryClient.invalidateQueries({ queryKey: ['joinedSessions'] })
+      // Refetch after a short delay to ensure Firestore has updated
+      setTimeout(() => {
+        queryClient.refetchQueries({ queryKey: ['session', id] })
+      }, 500)
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to join session')
@@ -120,8 +135,20 @@ export default function SessionDetailPage() {
   // Payment checkout mutation
   const checkoutMutation = useMutation({
     mutationFn: async () => {
-      if (!id || !attendanceId) throw new Error('Session ID and Attendance ID required')
-      return await paymentService.createCheckoutSession(id, attendanceId)
+      if (!id) {
+        throw new Error('Session ID is required')
+      }
+      // If attendanceId is not available, refetch session data first
+      let currentAttendanceId = attendanceId
+      if (!currentAttendanceId) {
+        // Refetch session to get attendanceId
+        const refreshedSession = await sessionService.getSession(id)
+        currentAttendanceId = refreshedSession?.attendanceId
+      }
+      if (!currentAttendanceId) {
+        throw new Error('Attendance ID not found. Please try refreshing the page.')
+      }
+      return await paymentService.createCheckoutSession(id, currentAttendanceId)
     },
     onSuccess: (data) => {
       // Redirect to Stripe checkout
@@ -136,20 +163,43 @@ export default function SessionDetailPage() {
   const isFull = session?.isFull || false
   const remainingSeats = session?.remainingSeats ?? 0
   const attendeeCount = session?.attendeeCount ?? 0
-  const isOwner = auth.currentUser?.uid === session?.chefId
+  const isOwner = !!session && !!auth.currentUser && auth.currentUser.uid === session.chefId
   const attendanceId = session?.attendanceId
   const paymentStatus = session?.paymentStatus
   const needsPayment = userJoined && !session?.isFree && paymentStatus !== 'paid'
 
-  // Get attendees if user is the chef
+  // Get attendees if user is the chef (only when session is loaded and user is owner)
   const { data: attendees, isLoading: isLoadingAttendees } = useQuery({
     queryKey: ['sessionAttendees', id],
     queryFn: async () => {
       if (!id || !isOwner) return []
       return await sessionService.getSessionAttendees(id)
     },
-    enabled: !!id && isOwner,
+    enabled: !!id && !!session && isOwner,
   })
+
+  // Refetch session if user has joined but attendanceId is missing
+  useEffect(() => {
+    if (userJoined && !attendanceId && !isLoading && id) {
+      // Immediately refetch, then retry if needed
+      queryClient.refetchQueries({ queryKey: ['session', id] })
+      
+      // Wait a bit for Firestore to update, then refetch again
+      const timer = setTimeout(() => {
+        queryClient.refetchQueries({ queryKey: ['session', id] })
+      }, 1000)
+      
+      // If still missing after 3 seconds, try one more time
+      const retryTimer = setTimeout(() => {
+        queryClient.refetchQueries({ queryKey: ['session', id] })
+      }, 3000)
+      
+      return () => {
+        clearTimeout(timer)
+        clearTimeout(retryTimer)
+      }
+    }
+  }, [userJoined, attendanceId, isLoading, id, queryClient])
 
   if (isLoading) {
     return (
@@ -449,11 +499,35 @@ export default function SessionDetailPage() {
                             <Button
                               size="lg"
                               className="w-full"
-                              onClick={() => checkoutMutation.mutate()}
-                              disabled={checkoutMutation.isPending}
+                              onClick={async () => {
+                                // Ensure we have the latest session data with attendanceId
+                                if (!attendanceId) {
+                                  // Refetch session to get attendanceId
+                                  const result = await queryClient.refetchQueries({ 
+                                    queryKey: ['session', id],
+                                    exact: true 
+                                  })
+                                  // Wait a moment for the query to complete
+                                  await new Promise(resolve => setTimeout(resolve, 300))
+                                  // Check again after refetch
+                                  const updatedSession = queryClient.getQueryData(['session', id]) as any
+                                  if (!updatedSession?.attendanceId) {
+                                    toast.error('Unable to load attendance information. Please refresh the page.')
+                                    return
+                                  }
+                                }
+                                checkoutMutation.mutate()
+                              }}
+                              disabled={checkoutMutation.isPending || isLoading}
                             >
                               <CreditCard className="h-5 w-5 mr-2" />
-                              {checkoutMutation.isPending ? 'Processing...' : 'Confirm & Pay'}
+                              {checkoutMutation.isPending 
+                                ? 'Processing...' 
+                                : isLoading
+                                ? 'Loading...' 
+                                : !attendanceId
+                                ? 'Loading payment info...'
+                                : 'Confirm & Pay'}
                             </Button>
                           ) : paymentStatus === 'paid' ? (
                             <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">

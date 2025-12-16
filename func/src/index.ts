@@ -20,10 +20,20 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 const auth = admin.auth();
 
-// Initialize Stripe
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "", {
-  apiVersion: "2025-02-24.acacia",
-});
+// Lazy initialization of Stripe (only when needed)
+let stripeInstance: Stripe | null = null;
+function getStripe(): Stripe {
+  if (!stripeInstance) {
+    const secretKey = process.env.STRIPE_SECRET_KEY;
+    if (!secretKey) {
+      throw new Error("STRIPE_SECRET_KEY environment variable is not set");
+    }
+    stripeInstance = new Stripe(secretKey, {
+      apiVersion: "2025-02-24.acacia",
+    });
+  }
+  return stripeInstance;
+}
 
 // Platform fee percentage (e.g., 10% = 0.10)
 const PLATFORM_FEE_PERCENTAGE = 0.10;
@@ -1812,13 +1822,17 @@ export const joinSession = onCall(async (request) => {
       status: "joined",
     };
 
-    await db.collection("sessionAttendees").add({
+    const attendeeRef = await db.collection("sessionAttendees").add({
       ...attendeeData,
       joinedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
     logger.info(`User ${auth.uid} joined session ${sessionId}`);
-    return {success: true, message: "Successfully joined session"};
+    return {
+      success: true, 
+      message: "Successfully joined session",
+      attendanceId: attendeeRef.id
+    };
   } catch (error: any) {
     logger.error("Join session error", error);
     if (error instanceof HttpsError) {
@@ -2113,7 +2127,7 @@ export const createCheckoutSession = onCall(async (request) => {
         if (paymentData.status === "pending") {
           // Return existing checkout session
           if (paymentData.stripeCheckoutSessionId) {
-            const session = await stripe.checkout.sessions.retrieve(
+            const session = await getStripe().checkout.sessions.retrieve(
               paymentData.stripeCheckoutSessionId
             );
             return {checkoutUrl: session.url};
@@ -2184,7 +2198,7 @@ export const createCheckoutSession = onCall(async (request) => {
     });
 
     // Create Stripe checkout session
-    const checkoutSession = await stripe.checkout.sessions.create({
+    const checkoutSession = await getStripe().checkout.sessions.create({
       payment_method_types: ["card"],
       line_items: [
         {
@@ -2266,7 +2280,7 @@ export const stripeWebhook = onRequest(
         throw new Error("STRIPE_WEBHOOK_SECRET not set");
       }
 
-      event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
+      event = getStripe().webhooks.constructEvent(req.body, sig, webhookSecret);
     } catch (err: any) {
       logger.error("Webhook signature verification failed", err.message);
       res.status(400).send(`Webhook Error: ${err.message}`);
@@ -2427,7 +2441,7 @@ export const processRefund = onCall(async (request) => {
     }
 
     // Process refund via Stripe
-    const refund = await stripe.refunds.create({
+    const refund = await getStripe().refunds.create({
       payment_intent: paymentData.stripePaymentIntentId,
       reason: (reason as Stripe.RefundCreateParams.Reason) || "requested_by_customer",
     });
