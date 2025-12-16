@@ -12,29 +12,29 @@ import {
   ChefHat,
   Sparkles
 } from 'lucide-react'
-import { experienceService, chefProfileService } from '../services/firebase'
+import { sessionService, chefProfileService } from '../services/firebase'
 import Button from '../components/ui/Button'
 
-export default function ExperienceDetailPage() {
+export default function SessionDetailPage() {
   const { id } = useParams()
 
-  const { data: experience, isLoading } = useQuery({
-    queryKey: ['experience', id],
+  const { data: session, isLoading } = useQuery({
+    queryKey: ['session', id],
     queryFn: async () => {
       if (!id) return null
-      return await experienceService.getExperience(id)
+      return await sessionService.getSession(id)
     },
     enabled: !!id,
   })
 
   // Get chef profile
   const { data: chefProfile } = useQuery({
-    queryKey: ['chefProfile', experience?.chefId],
+    queryKey: ['chefProfile', session?.chefId],
     queryFn: async () => {
-      if (!experience?.chefId) return null
-      return await chefProfileService.getProfile(experience.chefId)
+      if (!session?.chefId) return null
+      return await chefProfileService.getProfile(session.chefId)
     },
-    enabled: !!experience?.chefId,
+    enabled: !!session?.chefId,
   })
 
   if (isLoading) {
@@ -42,27 +42,27 @@ export default function ExperienceDetailPage() {
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading experience...</p>
+          <p className="mt-4 text-gray-600">Loading session...</p>
         </div>
       </div>
     )
   }
 
-  if (!experience) {
+  if (!session) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
-          <p className="text-gray-600 mb-4">Experience not found</p>
+          <p className="text-gray-600 mb-4">Session not found</p>
           <Button onClick={() => window.history.back()}>Go Back</Button>
         </div>
       </div>
     )
   }
 
-  const startDate = experience.startDate?.toDate 
-    ? experience.startDate.toDate() 
-    : (experience.startDate?.seconds 
-      ? new Date(experience.startDate.seconds * 1000) 
+  const startDate = session.startDate?.toDate 
+    ? session.startDate.toDate() 
+    : (session.startDate?.seconds 
+      ? new Date(session.startDate.seconds * 1000) 
       : null)
 
   const categoryLabels: Record<string, string> = {
@@ -84,15 +84,15 @@ export default function ExperienceDetailPage() {
     <div className="min-h-screen bg-gray-50">
       <div className="container-custom py-8 max-w-4xl">
         {/* Hero Image */}
-        {experience.imageUrl && (
+        {session.imageUrl && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             className="mb-8"
           >
             <img
-              src={experience.imageUrl}
-              alt={experience.title}
+              src={session.imageUrl}
+              alt={session.title}
               className="w-full h-96 object-cover rounded-xl shadow-lg"
             />
           </motion.div>
@@ -111,17 +111,17 @@ export default function ExperienceDetailPage() {
               <div className="flex-1">
                 <div className="flex items-center gap-3 mb-2">
                   <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-medium">
-                    {categoryLabels[experience.category] || experience.category}
+                    {categoryLabels[session.category] || session.category}
                   </span>
                   <span className="px-3 py-1 bg-gray-100 text-gray-800 rounded-full text-sm font-medium">
-                    {skillLevelLabels[experience.skillLevel] || experience.skillLevel}
+                    {skillLevelLabels[session.skillLevel] || session.skillLevel}
                   </span>
                 </div>
                 <h1 className="text-4xl font-heading font-bold text-gray-900 mb-3">
-                  {experience.title}
+                  {session.title}
                 </h1>
                 <p className="text-xl text-gray-600 mb-4">
-                  {experience.purposeStatement}
+                  {session.purposeStatement}
                 </p>
               </div>
             </div>
@@ -172,7 +172,7 @@ export default function ExperienceDetailPage() {
                 <div>
                   <p className="text-sm text-gray-600">Duration</p>
                   <p className="font-medium text-gray-900">
-                    {experience.duration} minutes
+                    {session.duration} minutes
                   </p>
                 </div>
               </div>
@@ -181,7 +181,7 @@ export default function ExperienceDetailPage() {
                 <div>
                   <p className="text-sm text-gray-600">Capacity</p>
                   <p className="font-medium text-gray-900">
-                    {experience.maxGuests} guests
+                    {session.maxGuests} guests
                   </p>
                 </div>
               </div>
@@ -190,9 +190,9 @@ export default function ExperienceDetailPage() {
                 <div>
                   <p className="text-sm text-gray-600">Price</p>
                   <p className="font-medium text-gray-900">
-                    {experience.isFree 
+                    {session.isFree 
                       ? 'Free' 
-                      : `${experience.currency || 'USD'} ${experience.price || 0}`
+                      : `${session.currency || 'USD'} ${session.price || 0}`
                     }
                   </p>
                 </div>
@@ -200,18 +200,18 @@ export default function ExperienceDetailPage() {
             </div>
 
             {/* Location */}
-            {experience.address && (
+            {session.address && (
               <div className="flex items-start gap-2 mb-6 p-4 bg-gray-50 rounded-lg">
                 <MapPin className="h-5 w-5 text-primary-500 mt-0.5" />
                 <div>
                   <p className="font-medium text-gray-900 mb-1">Location</p>
                   <p className="text-gray-600">
                     {[
-                      experience.address.street,
-                      experience.address.city,
-                      experience.address.state,
-                      experience.address.country,
-                      experience.address.zipCode,
+                      session.address.street,
+                      session.address.city,
+                      session.address.state,
+                      session.address.country,
+                      session.address.zipCode,
                     ].filter(Boolean).join(', ')}
                   </p>
                 </div>
@@ -220,22 +220,22 @@ export default function ExperienceDetailPage() {
           </div>
 
           {/* Description */}
-          {experience.description && (
+          {session.description && (
             <div className="mb-6">
               <div className="flex items-center gap-2 mb-3">
                 <BookOpen className="h-5 w-5 text-primary-500" />
                 <h2 className="text-xl font-heading font-bold text-gray-900">
-                  About This Experience
+                  About This Session
                 </h2>
               </div>
               <p className="text-gray-700 leading-relaxed whitespace-pre-line">
-                {experience.description}
+                {session.description}
               </p>
             </div>
           )}
 
           {/* What Makes It Unique */}
-          {experience.whatMakesItUnique && (
+          {session.whatMakesItUnique && (
             <div className="mb-6">
               <div className="flex items-center gap-2 mb-3">
                 <Sparkles className="h-5 w-5 text-primary-500" />
@@ -244,13 +244,13 @@ export default function ExperienceDetailPage() {
                 </h2>
               </div>
               <p className="text-gray-700 leading-relaxed">
-                {experience.whatMakesItUnique}
+                {session.whatMakesItUnique}
               </p>
             </div>
           )}
 
           {/* What Guests Will Learn */}
-          {experience.whatGuestsWillLearn && (
+          {session.whatGuestsWillLearn && (
             <div className="mb-6">
               <div className="flex items-center gap-2 mb-3">
                 <Lightbulb className="h-5 w-5 text-primary-500" />
@@ -259,7 +259,7 @@ export default function ExperienceDetailPage() {
                 </h2>
               </div>
               <p className="text-gray-700 leading-relaxed">
-                {experience.whatGuestsWillLearn}
+                {session.whatGuestsWillLearn}
               </p>
             </div>
           )}
@@ -273,9 +273,9 @@ export default function ExperienceDetailPage() {
             >
               Booking Coming Soon
             </Button>
-            {experience.isInviteOnly && (
+            {session.isInviteOnly && (
               <p className="text-sm text-gray-500 text-center mt-2">
-                This is an invite-only experience
+                This is an invite-only session
               </p>
             )}
           </div>
@@ -284,3 +284,4 @@ export default function ExperienceDetailPage() {
     </div>
   )
 }
+

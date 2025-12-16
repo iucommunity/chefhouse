@@ -40,7 +40,7 @@ interface UserData {
   magicLinkExpires?: admin.firestore.Timestamp;
 }
 
-interface ExperienceData {
+interface SessionData {
   chefId: string;
   status: "draft" | "published" | "completed" | "canceled";
   // Identity
@@ -93,7 +93,7 @@ interface ChefProfileData {
     country: string;
   } | null;
   // Expertise
-  experienceLevel: "0-2" | "3-5" | "6-10" | "10+" | null;
+  sessionLevel: "0-2" | "3-5" | "6-10" | "10+" | null;
   cuisineFocus: string[];
   signatureTechniques: string[];
   // Philosophy
@@ -117,7 +117,7 @@ interface ChefProfileData {
 // Register user (creates Firebase Auth user + Firestore user doc)
 export const register = onCall(async (request) => {
   try {
-    const {email, name, role = "fan", cookingLocation, yearsExperience, purpose} =
+    const {email, name, role = "fan", cookingLocation, yearsSession, purpose} =
       request.data;
 
     if (!email || !name) {
@@ -180,7 +180,7 @@ export const register = onCall(async (request) => {
             }
           : null,
         // Expertise
-        experienceLevel: yearsExperience || null,
+        sessionLevel: yearsSession || null,
         cuisineFocus: [],
         signatureTechniques: [],
         // Philosophy
@@ -562,7 +562,7 @@ export const updateChefProfile = onCall(async (request) => {
     }
 
     // Expertise
-    if (profileData.experienceLevel !== undefined) updateData.experienceLevel = profileData.experienceLevel || null;
+    if (profileData.sessionLevel !== undefined) updateData.sessionLevel = profileData.sessionLevel || null;
     if (profileData.cuisineFocus !== undefined) updateData.cuisineFocus = profileData.cuisineFocus || [];
     if (profileData.signatureTechniques !== undefined) updateData.signatureTechniques = profileData.signatureTechniques || [];
 
@@ -652,7 +652,7 @@ export const publishChefProfile = onCall(async (request) => {
   }
 });
 
-// Check if chef profile is complete (for blocking experiences)
+// Check if chef profile is complete (for blocking sessions)
 export const checkChefProfileComplete = onCall(async (request) => {
   try {
     const userId = request.auth?.uid;
@@ -691,11 +691,11 @@ export const checkChefProfileComplete = onCall(async (request) => {
 });
 
 // ============================================================================
-// EXPERIENCE FUNCTIONS
+// SESSION FUNCTIONS
 // ============================================================================
 
-// Helper function to serialize Firestore Timestamps in experience data
-function serializeExperienceData(data: any): any {
+// Helper function to serialize Firestore Timestamps in session data
+function serializeSessionData(data: any): any {
   const serialized: any = { ...data };
   
   // Convert startDate Timestamp
@@ -720,7 +720,7 @@ function serializeExperienceData(data: any): any {
   return serialized;
 }
 
-interface ExperienceData {
+interface SessionData {
   chefId: string;
   status: "draft" | "published" | "completed" | "canceled";
   // Identity
@@ -763,16 +763,16 @@ interface ExperienceData {
 }
 
 /**
- * Create a new experience (always starts as draft)
+ * Create a new session (always starts as draft)
  */
-export const createExperience = onCall(async (request) => {
+export const createSession = onCall(async (request) => {
   try {
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const data = request.data as Partial<ExperienceData>;
+    const data = request.data as Partial<SessionData>;
     if (!data.title || !data.purposeStatement || !data.category) {
       throw new HttpsError(
         "invalid-argument",
@@ -790,7 +790,7 @@ export const createExperience = onCall(async (request) => {
     if (userData.role !== "chef") {
       throw new HttpsError(
         "permission-denied",
-        "Only chefs can create experiences"
+        "Only chefs can create sessions"
       );
     }
 
@@ -805,7 +805,7 @@ export const createExperience = onCall(async (request) => {
     if (profileQuery.empty) {
       throw new HttpsError(
         "failed-precondition",
-        "Chef profile must be published before creating experiences"
+        "Chef profile must be published before creating sessions"
       );
     }
 
@@ -826,8 +826,8 @@ export const createExperience = onCall(async (request) => {
       }
     }
 
-    // Create experience document
-    const experienceData: Omit<ExperienceData, "createdAt" | "updatedAt"> = {
+    // Create session document
+    const sessionData: Omit<SessionData, "createdAt" | "updatedAt"> = {
       chefId: auth.uid,
       status: "draft",
       title: data.title,
@@ -851,73 +851,73 @@ export const createExperience = onCall(async (request) => {
     };
 
     const now = admin.firestore.Timestamp.now();
-    const experienceRef = await db.collection("experiences").add({
-      ...experienceData,
+    const sessionRef = await db.collection("sessions").add({
+      ...sessionData,
       createdAt: now,
       updatedAt: now,
     });
 
-    logger.info(`Experience created: ${experienceRef.id} by chef ${auth.uid}`);
+    logger.info(`Session created: ${sessionRef.id} by chef ${auth.uid}`);
 
-    return serializeExperienceData({
-      id: experienceRef.id,
-      ...experienceData,
+    return serializeSessionData({
+      id: sessionRef.id,
+      ...sessionData,
       createdAt: now,
       updatedAt: now,
     });
   } catch (error: any) {
-    logger.error("Create experience error", error);
+    logger.error("Create session error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to create experience");
+    throw new HttpsError("internal", error.message || "Failed to create session");
   }
 });
 
 /**
- * Update an experience (only if draft or published)
+ * Update an session (only if draft or published)
  */
-export const updateExperience = onCall(async (request) => {
+export const updateSession = onCall(async (request) => {
   try {
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const {experienceId, ...updateData} = request.data as {
-      experienceId: string;
+    const {sessionId, ...updateData} = request.data as {
+      sessionId: string;
       [key: string]: any;
     };
 
-    if (!experienceId) {
-      throw new HttpsError("invalid-argument", "Experience ID is required");
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
     }
 
-    const experienceRef = db.collection("experiences").doc(experienceId);
-    const experienceDoc = await experienceRef.get();
+    const sessionRef = db.collection("sessions").doc(sessionId);
+    const sessionDoc = await sessionRef.get();
 
-    if (!experienceDoc.exists) {
-      throw new HttpsError("not-found", "Experience not found");
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
     }
 
-    const experienceData = experienceDoc.data() as ExperienceData;
+    const sessionData = sessionDoc.data() as SessionData;
 
     // Verify ownership
-    if (experienceData.chefId !== auth.uid) {
+    if (sessionData.chefId !== auth.uid) {
       throw new HttpsError(
         "permission-denied",
-        "You can only update your own experiences"
+        "You can only update your own sessions"
       );
     }
 
-    // Only allow updates to draft or published experiences
+    // Only allow updates to draft or published sessions
     if (
-      experienceData.status !== "draft" &&
-      experienceData.status !== "published"
+      sessionData.status !== "draft" &&
+      sessionData.status !== "published"
     ) {
       throw new HttpsError(
         "failed-precondition",
-        `Cannot update experience with status: ${experienceData.status}`
+        `Cannot update session with status: ${sessionData.status}`
       );
     }
 
@@ -976,63 +976,63 @@ export const updateExperience = onCall(async (request) => {
     // Update document
     cleanedData.updatedAt = admin.firestore.Timestamp.now();
 
-    await experienceRef.update(cleanedData);
+    await sessionRef.update(cleanedData);
 
-    logger.info(`Experience updated: ${experienceId} by chef ${auth.uid}`);
+    logger.info(`Session updated: ${sessionId} by chef ${auth.uid}`);
 
-    const updatedDoc = await experienceRef.get();
-    return serializeExperienceData({
+    const updatedDoc = await sessionRef.get();
+    return serializeSessionData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
     });
   } catch (error: any) {
-    logger.error("Update experience error", error);
+    logger.error("Update session error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to update experience");
+    throw new HttpsError("internal", error.message || "Failed to update session");
   }
 });
 
 /**
- * Publish an experience (only if draft)
+ * Publish an session (only if draft)
  */
-export const publishExperience = onCall(async (request) => {
+export const publishSession = onCall(async (request) => {
   try {
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const {experienceId} = request.data as {experienceId: string};
+    const {sessionId} = request.data as {sessionId: string};
 
-    if (!experienceId) {
-      throw new HttpsError("invalid-argument", "Experience ID is required");
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
     }
 
-    const experienceRef = db.collection("experiences").doc(experienceId);
-    const experienceDoc = await experienceRef.get();
+    const sessionRef = db.collection("sessions").doc(sessionId);
+    const sessionDoc = await sessionRef.get();
 
-    if (!experienceDoc.exists) {
-      throw new HttpsError("not-found", "Experience not found");
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
     }
 
-    const experienceData = experienceDoc.data() as ExperienceData;
+    const sessionData = sessionDoc.data() as SessionData;
 
     // Verify ownership
-    if (experienceData.chefId !== auth.uid) {
+    if (sessionData.chefId !== auth.uid) {
       throw new HttpsError(
         "permission-denied",
-        "You can only publish your own experiences"
+        "You can only publish your own sessions"
       );
     }
 
     // Allow publishing if status is draft or published (for republishing)
-    const currentStatus = experienceData.status || "draft";
+    const currentStatus = sessionData.status || "draft";
     if (currentStatus !== "draft" && currentStatus !== "published") {
       throw new HttpsError(
         "failed-precondition",
-        `Only draft or published experiences can be republished. Current status: ${currentStatus}`
+        `Only draft or published sessions can be republished. Current status: ${currentStatus}`
       );
     }
 
@@ -1049,7 +1049,7 @@ export const publishExperience = onCall(async (request) => {
     ];
 
     for (const field of requiredFields) {
-      if (!experienceData[field as keyof ExperienceData]) {
+      if (!sessionData[field as keyof SessionData]) {
         throw new HttpsError(
           "failed-precondition",
           `Cannot publish: ${field} is required`
@@ -1059,203 +1059,203 @@ export const publishExperience = onCall(async (request) => {
 
     const now = admin.firestore.Timestamp.now();
 
-    await experienceRef.update({
+    await sessionRef.update({
       status: "published",
       publishedAt: now,
       updatedAt: now,
     });
 
-    logger.info(`Experience published: ${experienceId} by chef ${auth.uid}`);
+    logger.info(`Session published: ${sessionId} by chef ${auth.uid}`);
 
-    const updatedDoc = await experienceRef.get();
-    return serializeExperienceData({
+    const updatedDoc = await sessionRef.get();
+    return serializeSessionData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
     });
   } catch (error: any) {
-    logger.error("Publish experience error", error);
+    logger.error("Publish session error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to publish experience");
+    throw new HttpsError("internal", error.message || "Failed to publish session");
   }
 });
 
 /**
- * Unpublish an experience (only if published)
+ * Unpublish an session (only if published)
  */
-export const unpublishExperience = onCall(async (request) => {
+export const unpublishSession = onCall(async (request) => {
   try {
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const {experienceId} = request.data as {experienceId: string};
+    const {sessionId} = request.data as {sessionId: string};
 
-    if (!experienceId) {
-      throw new HttpsError("invalid-argument", "Experience ID is required");
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
     }
 
-    const experienceRef = db.collection("experiences").doc(experienceId);
-    const experienceDoc = await experienceRef.get();
+    const sessionRef = db.collection("sessions").doc(sessionId);
+    const sessionDoc = await sessionRef.get();
 
-    if (!experienceDoc.exists) {
-      throw new HttpsError("not-found", "Experience not found");
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
     }
 
-    const experienceData = experienceDoc.data() as ExperienceData;
+    const sessionData = sessionDoc.data() as SessionData;
 
     // Verify ownership
-    if (experienceData.chefId !== auth.uid) {
+    if (sessionData.chefId !== auth.uid) {
       throw new HttpsError(
         "permission-denied",
-        "You can only unpublish your own experiences"
+        "You can only unpublish your own sessions"
       );
     }
 
-    // Only allow unpublishing published experiences
-    if (experienceData.status !== "published") {
+    // Only allow unpublishing published sessions
+    if (sessionData.status !== "published") {
       throw new HttpsError(
         "failed-precondition",
-        `Only published experiences can be unpublished. Current status: ${experienceData.status}`
+        `Only published sessions can be unpublished. Current status: ${sessionData.status}`
       );
     }
 
-    await experienceRef.update({
+    await sessionRef.update({
       status: "draft",
       updatedAt: admin.firestore.Timestamp.now(),
     });
 
-    logger.info(`Experience unpublished: ${experienceId} by chef ${auth.uid}`);
+    logger.info(`Session unpublished: ${sessionId} by chef ${auth.uid}`);
 
-    const updatedDoc = await experienceRef.get();
-    return serializeExperienceData({
+    const updatedDoc = await sessionRef.get();
+    return serializeSessionData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
     });
   } catch (error: any) {
-    logger.error("Unpublish experience error", error);
+    logger.error("Unpublish session error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to unpublish experience");
+    throw new HttpsError("internal", error.message || "Failed to unpublish session");
   }
 });
 
 /**
- * Cancel an experience (only if published)
+ * Cancel an session (only if published)
  */
-export const cancelExperience = onCall(async (request) => {
+export const cancelSession = onCall(async (request) => {
   try {
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const {experienceId} = request.data as {experienceId: string};
+    const {sessionId} = request.data as {sessionId: string};
 
-    if (!experienceId) {
-      throw new HttpsError("invalid-argument", "Experience ID is required");
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
     }
 
-    const experienceRef = db.collection("experiences").doc(experienceId);
-    const experienceDoc = await experienceRef.get();
+    const sessionRef = db.collection("sessions").doc(sessionId);
+    const sessionDoc = await sessionRef.get();
 
-    if (!experienceDoc.exists) {
-      throw new HttpsError("not-found", "Experience not found");
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
     }
 
-    const experienceData = experienceDoc.data() as ExperienceData;
+    const sessionData = sessionDoc.data() as SessionData;
 
     // Verify ownership
-    if (experienceData.chefId !== auth.uid) {
+    if (sessionData.chefId !== auth.uid) {
       throw new HttpsError(
         "permission-denied",
-        "You can only cancel your own experiences"
+        "You can only cancel your own sessions"
       );
     }
 
-    // Only allow canceling published experiences
-    if (experienceData.status !== "published") {
+    // Only allow canceling published sessions
+    if (sessionData.status !== "published") {
       throw new HttpsError(
         "failed-precondition",
-        `Only published experiences can be canceled. Current status: ${experienceData.status}`
+        `Only published sessions can be canceled. Current status: ${sessionData.status}`
       );
     }
 
-    await experienceRef.update({
+    await sessionRef.update({
       status: "canceled",
       updatedAt: admin.firestore.Timestamp.now(),
     });
 
-    logger.info(`Experience canceled: ${experienceId} by chef ${auth.uid}`);
+    logger.info(`Session canceled: ${sessionId} by chef ${auth.uid}`);
 
-    const updatedDoc = await experienceRef.get();
-    return serializeExperienceData({
+    const updatedDoc = await sessionRef.get();
+    return serializeSessionData({
       id: updatedDoc.id,
       ...updatedDoc.data(),
     });
   } catch (error: any) {
-    logger.error("Cancel experience error", error);
+    logger.error("Cancel session error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to cancel experience");
+    throw new HttpsError("internal", error.message || "Failed to cancel session");
   }
 });
 
 /**
- * Get a single experience
+ * Get a single session
  */
-export const getExperience = onCall(async (request) => {
+export const getSession = onCall(async (request) => {
   try {
-    const {experienceId} = request.data as {experienceId: string};
+    const {sessionId} = request.data as {sessionId: string};
 
-    if (!experienceId) {
-      throw new HttpsError("invalid-argument", "Experience ID is required");
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
     }
 
-    const experienceDoc = await db
-      .collection("experiences")
-      .doc(experienceId)
+    const sessionDoc = await db
+      .collection("sessions")
+      .doc(sessionId)
       .get();
 
-    if (!experienceDoc.exists) {
-      throw new HttpsError("not-found", "Experience not found");
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
     }
 
-    const experienceData = experienceDoc.data() as ExperienceData;
+    const sessionData = sessionDoc.data() as SessionData;
 
-    // Only return published experiences to non-owners
+    // Only return published sessions to non-owners
     const {auth} = request;
     if (
       !auth ||
       !auth.uid ||
-      experienceData.chefId !== auth.uid
+      sessionData.chefId !== auth.uid
     ) {
-      if (experienceData.status !== "published") {
-        throw new HttpsError("not-found", "Experience not found");
+      if (sessionData.status !== "published") {
+        throw new HttpsError("not-found", "Session not found");
       }
     }
 
-    return serializeExperienceData({
-      id: experienceDoc.id,
-      ...experienceData,
+    return serializeSessionData({
+      id: sessionDoc.id,
+      ...sessionData,
     });
   } catch (error: any) {
-    logger.error("Get experience error", error);
+    logger.error("Get session error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to get experience");
+    throw new HttpsError("internal", error.message || "Failed to get session");
   }
 });
 
 /**
- * Get experiences for a chef
+ * Get sessions for a chef
  */
-export const getChefExperiences = onCall(async (request) => {
+export const getChefSessions = onCall(async (request) => {
   try {
     const {chefId, status} = request.data as {
       chefId: string;
@@ -1270,11 +1270,11 @@ export const getChefExperiences = onCall(async (request) => {
     const isOwner = auth && auth.uid === chefId;
 
     let query = db
-      .collection("experiences")
+      .collection("sessions")
       .where("chefId", "==", chefId)
       .orderBy("createdAt", "desc");
 
-    // Non-owners can only see published experiences
+    // Non-owners can only see published sessions
     if (!isOwner) {
       query = query.where("status", "==", "published") as any;
     } else if (status) {
@@ -1291,16 +1291,16 @@ export const getChefExperiences = onCall(async (request) => {
     const snapshot = await query.get();
 
     return snapshot.docs.map((doc) => 
-      serializeExperienceData({
+      serializeSessionData({
         id: doc.id,
         ...doc.data(),
       })
     );
   } catch (error: any) {
-    logger.error("Get chef experiences error", error);
+    logger.error("Get chef sessions error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to get experiences");
+    throw new HttpsError("internal", error.message || "Failed to get sessions");
   }
 });

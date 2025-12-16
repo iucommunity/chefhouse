@@ -7,9 +7,9 @@ import FeedPage from './pages/FeedPage'
 import ProfilePage from './pages/ProfilePage'
 import LoginPage from './pages/LoginPage'
 import ChefDetailPage from './pages/ChefDetailPage'
-import ExperienceDetailPage from './pages/ExperienceDetailPage'
+import SessionDetailPage from './pages/SessionDetailPage'
 import ChefProfileCreatePage from './pages/chef/ChefProfileCreatePage'
-import ExperienceCreatePage from './pages/chef/ExperienceCreatePage'
+import SessionCreatePage from './pages/chef/SessionCreatePage'
 import RoleSelectionPage from './pages/auth/RoleSelectionPage'
 import AuthChoicePage from './pages/auth/AuthChoicePage'
 import ChefSignupPage from './pages/auth/ChefSignupPage'
@@ -30,9 +30,9 @@ function App() {
           <Route path="profile" element={<ProfilePage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
           <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />
-          <Route path="chef/experience/create" element={<ExperienceCreatePage />} />
-          <Route path="chef/experience/edit" element={<ExperienceCreatePage />} />
-          <Route path="experience/:id" element={<ExperienceDetailPage />} />
+          <Route path="chef/session/create" element={<SessionCreatePage />} />
+          <Route path="chef/session/edit" element={<SessionCreatePage />} />
+          <Route path="session/:id" element={<SessionDetailPage />} />
         </Route>
         {/* Authentication Routes */}
         <Route path="/auth/role" element={<RoleSelectionPage />} />

@@ -34,7 +34,7 @@ export default function RestaurantCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
     >
-      <Link to={`/experience/${id}`}>
+      <Link to={`/session/${id}`}>
         <Card hover className="p-0 overflow-hidden">
           {/* Image */}
           <div className="relative h-48 w-full overflow-hidden">

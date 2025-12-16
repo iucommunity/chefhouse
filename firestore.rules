@@ -33,16 +33,16 @@ service cloud.firestore {
         resource.data.authorId == request.auth.uid;
     }
     
-    // Experiences
-    match /experiences/{experienceId} {
-      // Anyone can read published experiences, owners can read their own (including drafts)
+    // Sessions
+    match /sessions/{sessionId} {
+      // Anyone can read published sessions, owners can read their own (including drafts)
       allow read: if request.auth != null && (
         resource.data.status == "published" || 
         resource.data.chefId == request.auth.uid
       );
-      // Only chefs can create experiences
+      // Only chefs can create sessions
       allow create: if request.auth != null;
-      // Only owners can update/delete their own experiences
+      // Only owners can update/delete their own sessions
       allow update, delete: if request.auth != null && 
         resource.data.chefId == request.auth.uid;
     }

@@ -17,14 +17,14 @@ import {
   Lightbulb,
   Image as ImageIcon
 } from 'lucide-react'
-import { experienceService, storageService } from '../../services/firebase'
+import { sessionService, storageService } from '../../services/firebase'
 import { auth } from '../../config/firebase'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
 import toast from 'react-hot-toast'
 
-// Draft schema - lenient validation for saving incomplete experiences
-const draftExperienceSchema = z.object({
+// Draft schema - lenient validation for saving incomplete sessions
+const draftSessionSchema = z.object({
   title: z.string().optional(),
   purposeStatement: z.string().optional(),
   category: z.enum(['dinner', 'workshop', 'tasting', 'pop-up', 'other']).optional(),
@@ -52,7 +52,7 @@ const draftExperienceSchema = z.object({
 })
 
 // Publish schema - strict validation for publishing
-const publishExperienceSchema = z.object({
+const publishSessionSchema = z.object({
   title: z.string().min(5, 'Title must be at least 5 characters'),
   purposeStatement: z.string().min(10, 'Purpose statement must be at least 10 characters'),
   category: z.enum(['dinner', 'workshop', 'tasting', 'pop-up', 'other']),
@@ -79,13 +79,13 @@ const publishExperienceSchema = z.object({
   imageUrl: z.string().optional(),
 })
 
-type DraftExperienceForm = z.infer<typeof draftExperienceSchema>
+type DraftSessionForm = z.infer<typeof draftSessionSchema>
 
-export default function ExperienceCreatePage() {
+export default function SessionCreatePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const experienceId = searchParams.get('id')
-  const isEditMode = !!experienceId
+  const sessionId = searchParams.get('id')
+  const isEditMode = !!sessionId
 
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imagePreview, setImagePreview] = useState<string | null>(null)
@@ -105,14 +105,14 @@ export default function ExperienceCreatePage() {
     },
   })
 
-  // Get existing experience if editing
-  const { data: existingExperience, isLoading: isLoadingExperience, refetch: refetchExperience } = useQuery({
-    queryKey: ['experience', experienceId],
+  // Get existing session if editing
+  const { data: existingSession, isLoading: isLoadingSession, refetch: refetchSession } = useQuery({
+    queryKey: ['session', sessionId],
     queryFn: async () => {
-      if (!experienceId) return null
-      return await experienceService.getExperience(experienceId)
+      if (!sessionId) return null
+      return await sessionService.getSession(sessionId)
     },
-    enabled: isEditMode && !!experienceId,
+    enabled: isEditMode && !!sessionId,
   })
 
   const {
@@ -121,8 +121,8 @@ export default function ExperienceCreatePage() {
     watch,
     setValue,
     formState: { errors },
-  } = useForm<DraftExperienceForm>({
-    resolver: zodResolver(draftExperienceSchema),
+  } = useForm<DraftSessionForm>({
+    resolver: zodResolver(draftSessionSchema),
     defaultValues: {
       category: 'dinner',
       skillLevel: 'all',
@@ -135,14 +135,14 @@ export default function ExperienceCreatePage() {
     },
   })
 
-  // Load existing experience data
+  // Load existing session data
   useEffect(() => {
-    if (existingExperience) {
+    if (existingSession) {
       // Handle Firestore Timestamp - it comes as an object with seconds/nanoseconds when serialized
       let startDate: Date | null = null
-      if (existingExperience.startDate) {
+      if (existingSession.startDate) {
         try {
-          const dateValue = existingExperience.startDate
+          const dateValue = existingSession.startDate
           
           // Check for serialized Firestore Timestamp (from Cloud Functions)
           // Backend now returns { seconds, nanoseconds } format
@@ -184,19 +184,19 @@ export default function ExperienceCreatePage() {
           
           // Validate the date
           if (startDate && (isNaN(startDate.getTime()) || !isFinite(startDate.getTime()))) {
-            console.warn('Invalid date parsed:', existingExperience.startDate)
+            console.warn('Invalid date parsed:', existingSession.startDate)
             startDate = null
           }
         } catch (error) {
-          console.error('Error parsing startDate:', error, existingExperience.startDate)
+          console.error('Error parsing startDate:', error, existingSession.startDate)
           startDate = null
         }
       }
       
-      setValue('title', existingExperience.title || '')
-      setValue('purposeStatement', existingExperience.purposeStatement || '')
-      setValue('category', existingExperience.category || 'dinner')
-      setValue('skillLevel', existingExperience.skillLevel || 'all')
+      setValue('title', existingSession.title || '')
+      setValue('purposeStatement', existingSession.purposeStatement || '')
+      setValue('category', existingSession.category || 'dinner')
+      setValue('skillLevel', existingSession.skillLevel || 'all')
       // Always set date/time if we have a valid date
       if (startDate && !isNaN(startDate.getTime())) {
         setValue('startDate', startDate.toISOString().split('T')[0])
@@ -206,82 +206,82 @@ export default function ExperienceCreatePage() {
         setValue('startDate', '')
         setValue('startTime', '')
       }
-      setValue('duration', existingExperience.duration || 120)
-      setValue('locationType', existingExperience.locationType || 'chef_provided')
-      setValue('address', existingExperience.address || {})
-      setValue('maxGuests', existingExperience.maxGuests || 10)
-      setValue('minGuests', existingExperience.minGuests || undefined)
-      setValue('isInviteOnly', existingExperience.isInviteOnly || false)
-      setValue('price', existingExperience.price || 0)
-      setValue('currency', existingExperience.currency || 'USD')
-      setValue('description', existingExperience.description || '')
-      setValue('whatMakesItUnique', existingExperience.whatMakesItUnique || '')
-      setValue('whatGuestsWillLearn', existingExperience.whatGuestsWillLearn || '')
-      setValue('imageUrl', existingExperience.imageUrl || '')
+      setValue('duration', existingSession.duration || 120)
+      setValue('locationType', existingSession.locationType || 'chef_provided')
+      setValue('address', existingSession.address || {})
+      setValue('maxGuests', existingSession.maxGuests || 10)
+      setValue('minGuests', existingSession.minGuests || undefined)
+      setValue('isInviteOnly', existingSession.isInviteOnly || false)
+      setValue('price', existingSession.price || 0)
+      setValue('currency', existingSession.currency || 'USD')
+      setValue('description', existingSession.description || '')
+      setValue('whatMakesItUnique', existingSession.whatMakesItUnique || '')
+      setValue('whatGuestsWillLearn', existingSession.whatGuestsWillLearn || '')
+      setValue('imageUrl', existingSession.imageUrl || '')
       
-      if (existingExperience.imageUrl) {
-        setImagePreview(existingExperience.imageUrl)
+      if (existingSession.imageUrl) {
+        setImagePreview(existingSession.imageUrl)
       }
     }
-  }, [existingExperience, setValue])
+  }, [existingSession, setValue])
 
   // Create mutation
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
-      return await experienceService.createExperience(data)
+      return await sessionService.createSession(data)
     },
     onSuccess: (data) => {
-      toast.success('Experience created! You can now publish it.')
+      toast.success('Session created! You can now publish it.')
       // Update URL to edit mode
-      navigate(`/chef/experience/edit?id=${data.id}`, { replace: true })
-      // Refetch the experience
+      navigate(`/chef/session/edit?id=${data.id}`, { replace: true })
+      // Refetch the session
       window.location.reload()
     },
     onError: (error: any) => {
-      toast.error(error.message || 'Failed to create experience')
+      toast.error(error.message || 'Failed to create session')
     },
   })
 
   // Update mutation
   const updateMutation = useMutation({
-    mutationFn: async ({ experienceId, data }: { experienceId: string; data: any }) => {
-      return await experienceService.updateExperience(experienceId, data)
+    mutationFn: async ({ sessionId, data }: { sessionId: string; data: any }) => {
+      return await sessionService.updateSession(sessionId, data)
     },
     onSuccess: async () => {
-      toast.success('Experience saved!')
+      toast.success('Session saved!')
       // Refetch to get latest data including date/time
-      if (experienceId && isEditMode) {
-        await refetchExperience()
+      if (sessionId && isEditMode) {
+        await refetchSession()
       }
     },
     onError: (error: any) => {
-      toast.error(error.message || 'Failed to save experience')
+      toast.error(error.message || 'Failed to save session')
     },
   })
 
   // Publish mutation
   const publishMutation = useMutation({
-    mutationFn: async (experienceId: string) => {
-      return await experienceService.publishExperience(experienceId)
+    mutationFn: async (sessionId: string) => {
+      return await sessionService.publishSession(sessionId)
     },
     onSuccess: async () => {
-      toast.success('Experience published! It\'s now visible to guests.')
-      // Refetch experience to update status and get latest data
-      if (experienceId && isEditMode) {
-        await refetchExperience()
-        // Navigate to profile to see all experiences
+      toast.success('Session published! It\'s now visible to guests.')
+      // Refetch session to update status and get latest data
+      if (sessionId && isEditMode) {
+        await refetchSession()
+        // Navigate to profile to see all sessions
         setTimeout(() => {
           navigate('/profile')
         }, 1000)
       }
     },
     onError: (error: any) => {
-      toast.error(error.message || 'Failed to publish experience')
+      toast.error(error.message || 'Failed to publish session')
     },
   })
 
-  const experienceStatus = existingExperience?.status || 'draft'
-  const isPublished = experienceStatus === 'published'
+  const sessionStatus = existingSession?.status || 'draft'
+  const isPublished = sessionStatus === 'published'
 
   // Handle image upload
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -315,8 +315,8 @@ export default function ExperienceCreatePage() {
 
       if (imageFile && currentUser) {
         try {
-          // Upload to experiences folder
-          const path = `experiences/${(currentUser as any).uid}/${Date.now()}_${imageFile.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
+          // Upload to sessions folder
+          const path = `sessions/${(currentUser as any).uid}/${Date.now()}_${imageFile.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
           imageUrl = await storageService.uploadFile(path, imageFile)
           setImageFile(null)
         } catch (error: any) {
@@ -359,33 +359,33 @@ export default function ExperienceCreatePage() {
         cleanedData.startDate = startDate
       }
 
-      if (isEditMode && experienceId) {
-        await updateMutation.mutateAsync({ experienceId, data: cleanedData })
+      if (isEditMode && sessionId) {
+        await updateMutation.mutateAsync({ sessionId, data: cleanedData })
       } else {
         const created = await createMutation.mutateAsync(cleanedData)
         // Update URL to edit mode after creation
         if (created?.id) {
-          navigate(`/chef/experience/edit?id=${created.id}`, { replace: true })
+          navigate(`/chef/session/edit?id=${created.id}`, { replace: true })
         }
       }
     } catch (error: any) {
       console.error('Save draft error:', error)
-      toast.error(error.message || 'Failed to save experience')
+      toast.error(error.message || 'Failed to save session')
     } finally {
       setIsSaving(false)
     }
   }
 
-  // Publish experience
+  // Publish session
   const handlePublish = async () => {
     const formData = watch()
     
     // Validate with publish schema
-    const publishData = publishExperienceSchema.safeParse(formData)
+    const publishData = publishSessionSchema.safeParse(formData)
     
     if (!publishData.success) {
       const errors = publishData.error.errors
-      const errorMessages = errors.map(e => `${e.path.join('.')}: ${e.message}`)
+      const errorMessages = errors.map((e: any) => `${e.path.join('.')}: ${e.message}`)
       toast.error(`Please complete all required fields:\n${errorMessages.join('\n')}`, {
         duration: 5000,
       })
@@ -399,7 +399,7 @@ export default function ExperienceCreatePage() {
 
       if (imageFile && currentUser) {
         try {
-          const path = `experiences/${(currentUser as any).uid}/${Date.now()}_${imageFile.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
+          const path = `sessions/${(currentUser as any).uid}/${Date.now()}_${imageFile.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
           imageUrl = await storageService.uploadFile(path, imageFile)
           setImageFile(null)
         } catch (error: any) {
@@ -424,13 +424,13 @@ export default function ExperienceCreatePage() {
         minGuests: publishData.data.minGuests || 0, // Default to 0 if not provided
       }
 
-      if (isEditMode && experienceId) {
+      if (isEditMode && sessionId) {
         // Update first, then publish/republish
-        await updateMutation.mutateAsync({ experienceId, data: cleanedData })
+        await updateMutation.mutateAsync({ sessionId, data: cleanedData })
         // Wait a moment for Firestore to update
         await new Promise(resolve => setTimeout(resolve, 500))
         // Then publish/republish (works for both draft and published)
-        await publishMutation.mutateAsync(experienceId)
+        await publishMutation.mutateAsync(sessionId)
       } else {
         // Create and publish
         const created = await createMutation.mutateAsync(cleanedData)
@@ -438,18 +438,18 @@ export default function ExperienceCreatePage() {
         await publishMutation.mutateAsync(created.id)
       }
     } catch (error: any) {
-      toast.error(error.message || 'Failed to publish experience')
+      toast.error(error.message || 'Failed to publish session')
     } finally {
       setIsPublishing(false)
     }
   }
 
-  if (isLoadingExperience) {
+  if (isLoadingSession) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading experience...</p>
+          <p className="mt-4 text-gray-600">Loading session...</p>
         </div>
       </div>
     )
@@ -468,7 +468,7 @@ export default function ExperienceCreatePage() {
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="text-3xl font-heading font-bold text-gray-900">
-                  {isEditMode ? 'Edit Experience' : 'Create Experience'}
+                  {isEditMode ? 'Edit Session' : 'Create Session'}
                 </h1>
                 <p className="text-gray-600 mt-1">
                   {isPublished ? 'Published' : 'Draft'} • Turn your expertise into hosted moments
@@ -490,14 +490,14 @@ export default function ExperienceCreatePage() {
               transition={{ delay: 0.1 }}
             >
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Experience Image
+                Session Image
               </label>
               <div className="relative">
                 {imagePreview ? (
                   <div className="relative w-full h-64 rounded-lg overflow-hidden border-2 border-gray-200">
                     <img
                       src={imagePreview}
-                      alt="Experience preview"
+                      alt="Session preview"
                       className="w-full h-full object-cover"
                     />
                     <button
@@ -545,7 +545,7 @@ export default function ExperienceCreatePage() {
               </div>
 
               <Input
-                label="Experience Title"
+                label="Session Title"
                 placeholder="e.g., Intimate Italian Pasta Making Workshop"
                 {...register('title')}
                 error={errors.title?.message}
@@ -560,7 +560,7 @@ export default function ExperienceCreatePage() {
                   {...register('purposeStatement')}
                   rows={3}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  placeholder="What is the core purpose of this experience?"
+                  placeholder="What is the core purpose of this session?"
                 />
                 {errors.purposeStatement && (
                   <p className="mt-1 text-sm text-red-600">{errors.purposeStatement.message}</p>
@@ -750,7 +750,7 @@ export default function ExperienceCreatePage() {
                   className="h-4 w-4 text-primary-500 focus:ring-primary-500 border-gray-300 rounded"
                 />
                 <label htmlFor="isInviteOnly" className="ml-2 block text-sm text-gray-700">
-                  Invite-only experience
+                  Invite-only session
                 </label>
               </div>
             </motion.div>
@@ -822,7 +822,7 @@ export default function ExperienceCreatePage() {
                   {...register('description')}
                   rows={5}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  placeholder="Describe the experience in detail. What will happen? What can guests expect?"
+                  placeholder="Describe the session in detail. What will happen? What can guests expect?"
                 />
                 <div className="flex items-center justify-between mt-1">
                   {errors.description && (
@@ -846,7 +846,7 @@ export default function ExperienceCreatePage() {
                   {...register('whatMakesItUnique')}
                   rows={3}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  placeholder="What sets this experience apart from others?"
+                  placeholder="What sets this session apart from others?"
                 />
                 <div className="flex items-center justify-between mt-1">
                   {errors.whatMakesItUnique && (
@@ -897,7 +897,7 @@ export default function ExperienceCreatePage() {
                 onClick={async () => {
                   try {
                     await handleSaveDraft()
-                    // Navigate to profile page to see all experiences
+                    // Navigate to profile page to see all sessions
                     navigate('/profile')
                   } catch (error) {
                     // Error already handled in handleSaveDraft
@@ -924,7 +924,7 @@ export default function ExperienceCreatePage() {
                   disabled={isSaving || isPublishing}
                 >
                   <Eye className="h-4 w-4 mr-2" />
-                  {isPublished ? 'Republish Experience' : 'Publish Experience'}
+                  {isPublished ? 'Republish Session' : 'Publish Session'}
                 </Button>
               </div>
             </motion.div>

@@ -57,7 +57,7 @@ export default function FeedPage() {
             Your Feed
           </h1>
           <p className="text-lg text-gray-600 mb-8 max-w-md mx-auto">
-            Stories and experiences from chefs you follow will appear here.
+            Stories and sessions from chefs you follow will appear here.
           </p>
 
           {currentUser && profileComplete && !profileComplete.complete && (
@@ -69,7 +69,7 @@ export default function FeedPage() {
                 </h2>
               </div>
               <p className="text-gray-600 mb-4 text-sm">
-                To create experiences and share your culinary journey, complete your professional profile first.
+                To create sessions and share your culinary journey, complete your professional profile first.
               </p>
               <Button
                 onClick={() => navigate('/chef/profile/create')}

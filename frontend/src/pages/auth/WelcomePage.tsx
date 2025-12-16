@@ -144,7 +144,7 @@ export default function WelcomePage() {
             You're at the table.
           </h1>
           <p className="text-lg text-gray-600 mb-8 leading-relaxed max-w-sm mx-auto">
-            Follow chefs and join experiences when you're ready.
+            Follow chefs and join sessions when you're ready.
           </p>
 
           <div className="bg-white rounded-xl shadow-medium p-8">

@@ -15,7 +15,7 @@
       ]
     },
     {
-      "collectionGroup": "experiences",
+      "collectionGroup": "sessions",
       "queryScope": "COLLECTION",
       "fields": [
         {
@@ -33,7 +33,7 @@
       ]
     },
     {
-      "collectionGroup": "experiences",
+      "collectionGroup": "sessions",
       "queryScope": "COLLECTION",
       "fields": [
         {

@@ -177,13 +177,13 @@ export const firestoreService = {
     return firestoreService.getCollection('posts', ...constraints)
   },
 
-  // Experience operations
-  getExperiences: async (chefId?: string, limitCount: number = 20) => {
+  // Session operations
+  getSessions: async (chefId?: string, limitCount: number = 20) => {
     const constraints: QueryConstraint[] = [orderBy('startTime', 'asc'), limit(limitCount)]
     if (chefId) {
       constraints.unshift(where('chefId', '==', chefId))
     }
-    return firestoreService.getCollection('experiences', ...constraints)
+    return firestoreService.getCollection('sessions', ...constraints)
   },
 }
 
@@ -251,54 +251,54 @@ export const storageService = {
   },
 }
 
-// Experience Service
-export const experienceService = {
-  // Create experience
-  createExperience: async (experienceData: any) => {
-    const createExperienceFn = httpsCallable(functions, 'createExperience')
-    const result = await createExperienceFn(experienceData)
+// Session Service
+export const sessionService = {
+  // Create session
+  createSession: async (sessionData: any) => {
+    const createSessionFn = httpsCallable(functions, 'createSession')
+    const result = await createSessionFn(sessionData)
     return result.data as any
   },
 
-  // Update experience
-  updateExperience: async (experienceId: string, experienceData: any) => {
-    const updateExperienceFn = httpsCallable(functions, 'updateExperience')
-    const result = await updateExperienceFn({ experienceId, ...experienceData })
+  // Update session
+  updateSession: async (sessionId: string, sessionData: any) => {
+    const updateSessionFn = httpsCallable(functions, 'updateSession')
+    const result = await updateSessionFn({ sessionId, ...sessionData })
     return result.data as any
   },
 
-  // Publish experience
-  publishExperience: async (experienceId: string) => {
-    const publishExperienceFn = httpsCallable(functions, 'publishExperience')
-    const result = await publishExperienceFn({ experienceId })
+  // Publish session
+  publishSession: async (sessionId: string) => {
+    const publishSessionFn = httpsCallable(functions, 'publishSession')
+    const result = await publishSessionFn({ sessionId })
     return result.data as any
   },
 
-  // Unpublish experience
-  unpublishExperience: async (experienceId: string) => {
-    const unpublishExperienceFn = httpsCallable(functions, 'unpublishExperience')
-    const result = await unpublishExperienceFn({ experienceId })
+  // Unpublish session
+  unpublishSession: async (sessionId: string) => {
+    const unpublishSessionFn = httpsCallable(functions, 'unpublishSession')
+    const result = await unpublishSessionFn({ sessionId })
     return result.data as any
   },
 
-  // Cancel experience
-  cancelExperience: async (experienceId: string) => {
-    const cancelExperienceFn = httpsCallable(functions, 'cancelExperience')
-    const result = await cancelExperienceFn({ experienceId })
+  // Cancel session
+  cancelSession: async (sessionId: string) => {
+    const cancelSessionFn = httpsCallable(functions, 'cancelSession')
+    const result = await cancelSessionFn({ sessionId })
     return result.data as any
   },
 
-  // Get single experience
-  getExperience: async (experienceId: string) => {
-    const getExperienceFn = httpsCallable(functions, 'getExperience')
-    const result = await getExperienceFn({ experienceId })
+  // Get single session
+  getSession: async (sessionId: string) => {
+    const getSessionFn = httpsCallable(functions, 'getSession')
+    const result = await getSessionFn({ sessionId })
     return result.data as any
   },
 
-  // Get chef experiences
-  getChefExperiences: async (chefId: string, status?: string) => {
-    const getChefExperiencesFn = httpsCallable(functions, 'getChefExperiences')
-    const result = await getChefExperiencesFn({ chefId, status })
+  // Get chef sessions
+  getChefSessions: async (chefId: string, status?: string) => {
+    const getChefSessionsFn = httpsCallable(functions, 'getChefSessions')
+    const result = await getChefSessionsFn({ chefId, status })
     return result.data as any[]
   },
 }
@@ -308,6 +308,6 @@ export default {
   firestore: firestoreService,
   storage: storageService,
   chefProfile: chefProfileService,
-  experience: experienceService,
+  session: sessionService,
 }
 
