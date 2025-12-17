@@ -370,10 +370,10 @@ export default function SessionDetailPage() {
                     {skillLevelLabels[session.skillLevel] || session.skillLevel}
                   </span>
                 </div>
-                <h1 className="text-4xl font-heading font-bold text-gray-900 mb-3 break-words">
+                <h1 className="text-4xl font-heading font-bold text-gray-900 mb-3 break-words break-all">
                   {session.title}
                 </h1>
-                <p className="text-xl text-gray-600 mb-4 break-words whitespace-pre-wrap">
+                <p className="text-xl text-gray-600 mb-4 break-words break-all whitespace-pre-wrap">
                   {session.purposeStatement}
                 </p>
               </div>
@@ -481,7 +481,7 @@ export default function SessionDetailPage() {
                   About This Session
                 </h2>
               </div>
-              <p className="text-gray-700 leading-relaxed whitespace-pre-wrap break-words">
+              <p className="text-gray-700 leading-relaxed whitespace-pre-wrap break-words break-all">
                 {session.description}
               </p>
             </div>
@@ -920,7 +920,7 @@ export default function SessionDetailPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     What stood out?
                   </label>
-                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4">
+                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4 break-words break-all whitespace-pre-wrap">
                     {userReview.whatStoodOut}
                   </p>
                 </div>
@@ -932,7 +932,7 @@ export default function SessionDetailPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     Was it as described?
                   </label>
-                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4">
+                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4 break-words break-all whitespace-pre-wrap">
                     {userReview.asDescribed}
                   </p>
                 </div>
@@ -944,7 +944,7 @@ export default function SessionDetailPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     Would you attend again?
                   </label>
-                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4">
+                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4 break-words break-all whitespace-pre-wrap">
                     {userReview.wouldAttendAgain}
                   </p>
                 </div>
@@ -1005,19 +1005,19 @@ export default function SessionDetailPage() {
                   {review.whatStoodOut && (
                     <div className="mb-3">
                       <p className="text-sm font-medium text-gray-700 mb-1">What stood out?</p>
-                      <p className="text-gray-600 break-words whitespace-pre-wrap">{review.whatStoodOut}</p>
+                      <p className="text-gray-600 break-words break-all whitespace-pre-wrap">{review.whatStoodOut}</p>
                     </div>
                   )}
                   {review.asDescribed && (
                     <div className="mb-3">
                       <p className="text-sm font-medium text-gray-700 mb-1">Was it as described?</p>
-                      <p className="text-gray-600 break-words whitespace-pre-wrap">{review.asDescribed}</p>
+                      <p className="text-gray-600 break-words break-all whitespace-pre-wrap">{review.asDescribed}</p>
                     </div>
                   )}
                   {review.wouldAttendAgain && (
                     <div>
                       <p className="text-sm font-medium text-gray-700 mb-1">Would you attend again?</p>
-                      <p className="text-gray-600 break-words whitespace-pre-wrap">{review.wouldAttendAgain}</p>
+                      <p className="text-gray-600 break-words break-all whitespace-pre-wrap">{review.wouldAttendAgain}</p>
                     </div>
                   )}
                 </div>

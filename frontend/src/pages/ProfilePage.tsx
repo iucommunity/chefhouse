@@ -216,7 +216,7 @@ export default function ProfilePage() {
                             />
                           )}
                           <div className="flex items-start justify-between mb-2">
-                            <h3 className="text-lg font-heading font-bold text-gray-900 break-words">
+                            <h3 className="text-lg font-heading font-bold text-gray-900 break-words break-all">
                               {session.title || 'Untitled Session'}
                             </h3>
                             <span className={`px-2 py-1 rounded-full text-xs font-medium ${
@@ -233,7 +233,7 @@ export default function ProfilePage() {
                               {session.status}
                             </span>
                           </div>
-                          <p className="text-gray-600 text-sm mb-4 line-clamp-2 break-words">
+                          <p className="text-gray-600 text-sm mb-4 line-clamp-2 break-words break-all">
                             {session.purposeStatement || session.description}
                           </p>
                           <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
