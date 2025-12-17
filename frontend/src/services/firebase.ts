@@ -15,7 +15,7 @@ import {
   DocumentData,
 } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
-import { signInWithCustomToken, User as FirebaseUser } from 'firebase/auth'
+import { signInWithCustomToken } from 'firebase/auth'
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { db, auth, storage, functions } from '../config/firebase'
 
@@ -295,13 +295,6 @@ export const sessionService = {
     return result.data as any
   },
 
-  // Mark session as completed
-  completeSession: async (sessionId: string) => {
-    const completeSessionFn = httpsCallable(functions, 'completeSession')
-    const result = await completeSessionFn({ sessionId })
-    return result.data as any
-  },
-
   // Get single session
   getSession: async (sessionId: string) => {
     const getSessionFn = httpsCallable(functions, 'getSession')
@@ -445,6 +438,34 @@ export const reviewService = {
     const getChefPrivateFeedbackFn = httpsCallable(functions, 'getChefPrivateFeedback')
     const result = await getChefPrivateFeedbackFn({})
     return result.data as any
+  },
+}
+
+// Stripe Connect Service
+export const stripeConnectService = {
+  createConnectAccount: async () => {
+    const createConnectAccountFn = httpsCallable(functions, 'createStripeConnectAccount')
+    const result = await createConnectAccountFn({})
+    return result.data as { accountId: string; message: string }
+  },
+  
+  createOnboardingLink: async () => {
+    const createOnboardingLinkFn = httpsCallable(functions, 'createStripeConnectOnboardingLink')
+    const result = await createOnboardingLinkFn({})
+    return result.data as { url: string; expiresAt: number }
+  },
+  
+  getAccountStatus: async () => {
+    const getAccountStatusFn = httpsCallable(functions, 'getStripeConnectAccountStatus')
+    const result = await getAccountStatusFn({})
+    return result.data as {
+      hasAccount: boolean
+      accountId: string | null
+      status: string | null
+      detailsSubmitted: boolean
+      chargesEnabled: boolean
+      payoutsEnabled: boolean
+    }
   },
 }
 
