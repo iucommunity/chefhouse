@@ -2,7 +2,10 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, BookmarkCheck } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { auth } from '../../config/firebase'
 import Button from '../ui/Button'
+import ProfileDropdown from './ProfileDropdown'
 
 export default function MainNav() {
   const location = useLocation()
@@ -10,6 +13,18 @@ export default function MainNav() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const isActive = (path: string) => location.pathname === path
+
+  const { data: currentUser } = useQuery({
+    queryKey: ['currentUser'],
+    queryFn: async () => {
+      return new Promise((resolve) => {
+        const unsubscribe = auth.onAuthStateChanged((user) => {
+          unsubscribe()
+          resolve(user)
+        })
+      })
+    },
+  })
 
   const navItems = [
     { path: '/explore', label: 'Explore', icon: Compass },
@@ -89,13 +104,17 @@ export default function MainNav() {
               <span className="absolute top-1 right-1 w-2 h-2 bg-primary-500 rounded-full"></span>
             </motion.button>
 
-            {/* Profile */}
-            <Link
-              to="/profile"
-              className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors"
-            >
-              <User className="h-5 w-5 text-gray-700" />
-            </Link>
+            {/* Profile Dropdown */}
+            {currentUser ? (
+              <ProfileDropdown />
+            ) : (
+              <Link
+                to="/profile"
+                className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors"
+              >
+                <User className="h-5 w-5 text-gray-700" />
+              </Link>
+            )}
 
             {/* CTA Button */}
             <Button
@@ -170,17 +189,23 @@ export default function MainNav() {
                     </Link>
                   )
                 })}
-                <div className="pt-4 border-t border-gray-100">
-                  <Button
-                    onClick={() => {
-                      navigate('/auth/role')
-                      setMobileMenuOpen(false)
-                    }}
-                    className="w-full"
-                  >
-                    Join ChefHouse
-                  </Button>
-                </div>
+                {currentUser ? (
+                  <div className="pt-4 border-t border-gray-100">
+                    <ProfileDropdown onClose={() => setMobileMenuOpen(false)} />
+                  </div>
+                ) : (
+                  <div className="pt-4 border-t border-gray-100">
+                    <Button
+                      onClick={() => {
+                        navigate('/auth/role')
+                        setMobileMenuOpen(false)
+                      }}
+                      className="w-full"
+                    >
+                      Join ChefHouse
+                    </Button>
+                  </div>
+                )}
               </div>
             </motion.div>
           )}
