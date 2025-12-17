@@ -17,7 +17,8 @@ import {
   CheckCircle2,
   XCircle,
   CreditCard,
-  Star
+  Star,
+  ArrowLeft
 } from 'lucide-react'
 import { sessionService, chefProfileService, paymentService, reviewService } from '../services/firebase'
 import { auth } from '../config/firebase'
@@ -318,6 +319,23 @@ export default function SessionDetailPage() {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="container-custom py-8 max-w-4xl">
+        {/* Back Button */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-6"
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate(-1)}
+            className="flex items-center gap-2"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back
+          </Button>
+        </motion.div>
+
         {/* Hero Image */}
         {session.imageUrl && (
           <motion.div
@@ -352,10 +370,10 @@ export default function SessionDetailPage() {
                     {skillLevelLabels[session.skillLevel] || session.skillLevel}
                   </span>
                 </div>
-                <h1 className="text-4xl font-heading font-bold text-gray-900 mb-3">
+                <h1 className="text-4xl font-heading font-bold text-gray-900 mb-3 break-words">
                   {session.title}
                 </h1>
-                <p className="text-xl text-gray-600 mb-4">
+                <p className="text-xl text-gray-600 mb-4 break-words whitespace-pre-wrap">
                   {session.purposeStatement}
                 </p>
               </div>
@@ -463,7 +481,7 @@ export default function SessionDetailPage() {
                   About This Session
                 </h2>
               </div>
-              <p className="text-gray-700 leading-relaxed whitespace-pre-line">
+              <p className="text-gray-700 leading-relaxed whitespace-pre-wrap break-words">
                 {session.description}
               </p>
             </div>
@@ -942,6 +960,68 @@ export default function SessionDetailPage() {
                   </p>
                 </div>
               )}
+            </div>
+          </motion.div>
+        )}
+
+        {/* Reviews Section (for chefs viewing their completed sessions) */}
+        {isOwner && isSessionCompleted && sessionReviews && sessionReviews.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3 }}
+            className="bg-white rounded-xl shadow-sm p-8 mb-6"
+          >
+            <h2 className="text-2xl font-heading font-bold text-gray-900 mb-6 flex items-center gap-2">
+              <Star className="h-6 w-6 text-primary-500" />
+              Reviews ({sessionReviews.length})
+            </h2>
+            <div className="space-y-6">
+              {sessionReviews.map((review: any) => (
+                <div key={review.id} className="border border-gray-200 rounded-lg p-6">
+                  <div className="flex items-start justify-between mb-4">
+                    <div className="flex items-center gap-2">
+                      <div className="flex gap-1">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <Star
+                            key={star}
+                            className={`h-5 w-5 ${
+                              star <= review.rating
+                                ? 'fill-primary-500 text-primary-500'
+                                : 'text-gray-300'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    {review.createdAt && (
+                      <p className="text-xs text-gray-500">
+                        {review.createdAt?.seconds
+                          ? new Date(review.createdAt.seconds * 1000).toLocaleDateString()
+                          : 'Recently'}
+                      </p>
+                    )}
+                  </div>
+                  {review.whatStoodOut && (
+                    <div className="mb-3">
+                      <p className="text-sm font-medium text-gray-700 mb-1">What stood out?</p>
+                      <p className="text-gray-600 break-words whitespace-pre-wrap">{review.whatStoodOut}</p>
+                    </div>
+                  )}
+                  {review.asDescribed && (
+                    <div className="mb-3">
+                      <p className="text-sm font-medium text-gray-700 mb-1">Was it as described?</p>
+                      <p className="text-gray-600 break-words whitespace-pre-wrap">{review.asDescribed}</p>
+                    </div>
+                  )}
+                  {review.wouldAttendAgain && (
+                    <div>
+                      <p className="text-sm font-medium text-gray-700 mb-1">Would you attend again?</p>
+                      <p className="text-gray-600 break-words whitespace-pre-wrap">{review.wouldAttendAgain}</p>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </motion.div>
         )}

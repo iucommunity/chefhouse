@@ -170,10 +170,10 @@ export default function ProfilePage() {
                                     className="w-full h-48 object-cover rounded-lg mb-4"
                                   />
                                 )}
-                                <h3 className="text-lg font-heading font-bold text-gray-900 mb-2">
+                                <h3 className="text-lg font-heading font-bold text-gray-900 mb-2 break-words">
                                   {session.title}
                                 </h3>
-                                <p className="text-sm text-gray-600 mb-4 line-clamp-2">
+                                <p className="text-sm text-gray-600 mb-4 line-clamp-2 break-words">
                                   {session.purposeStatement}
                                 </p>
                                 <div className="flex items-center gap-4 text-sm text-gray-500">
@@ -201,15 +201,38 @@ export default function ProfilePage() {
                   </div>
                 )}
 
-                {/* Other Sessions */}
-                {sessions.filter((s: any) => s.status !== "completed").length > 0 && (
-                  <div>
+                {/* Upcoming Sessions */}
+                {(() => {
+                  const now = new Date()
+                  const upcoming = sessions.filter((s: any) => {
+                    if (s.status === "completed" || s.status === "canceled") return false
+                    if (!s.startDate) return false
+                    const startDate = s.startDate?.toDate 
+                      ? s.startDate.toDate() 
+                      : (s.startDate?.seconds 
+                        ? new Date(s.startDate.seconds * 1000) 
+                        : null)
+                    return startDate && startDate > now
+                  })
+                  return upcoming.length > 0
+                })() && (
+                  <div className="mb-8">
                     <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4">
-                      Active Sessions
+                      Upcoming Sessions
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       {sessions
-                        .filter((s: any) => s.status !== "completed")
+                        .filter((s: any) => {
+                          if (s.status === "completed" || s.status === "canceled") return false
+                          if (!s.startDate) return false
+                          const now = new Date()
+                          const startDate = s.startDate?.toDate 
+                            ? s.startDate.toDate() 
+                            : (s.startDate?.seconds 
+                              ? new Date(s.startDate.seconds * 1000) 
+                              : null)
+                          return startDate && startDate > now
+                        })
                         .map((session: any) => {
                           const startDate = session.startDate?.toDate 
                             ? session.startDate.toDate() 
@@ -232,7 +255,7 @@ export default function ProfilePage() {
                                   />
                                 )}
                                 <div className="flex items-start justify-between mb-2">
-                                  <h3 className="text-lg font-heading font-bold text-gray-900">
+                                  <h3 className="text-lg font-heading font-bold text-gray-900 break-words">
                                     {session.title || 'Untitled Session'}
                                   </h3>
                                   <span className={`px-2 py-1 rounded-full text-xs font-medium ${
@@ -245,7 +268,7 @@ export default function ProfilePage() {
                                     {session.status}
                                   </span>
                                 </div>
-                                <p className="text-gray-600 text-sm mb-4 line-clamp-2">
+                                <p className="text-gray-600 text-sm mb-4 line-clamp-2 break-words">
                                   {session.purposeStatement || session.description}
                                 </p>
                                 <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
@@ -272,18 +295,20 @@ export default function ProfilePage() {
                                 </div>
                               </Link>
                               <div className="flex gap-2 pt-4 border-t border-gray-100">
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={(e) => {
-                                    e.preventDefault()
-                                    navigate(`/chef/session/edit?id=${session.id}`)
-                                  }}
-                                  className="flex-1"
-                                >
-                                  <Eye className="h-4 w-4 mr-2" />
-                                  Edit
-                                </Button>
+                                {session.status !== "completed" && (
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.preventDefault()
+                                      navigate(`/chef/session/edit?id=${session.id}`)
+                                    }}
+                                    className="flex-1"
+                                  >
+                                    <Eye className="h-4 w-4 mr-2" />
+                                    Edit
+                                  </Button>
+                                )}
                                 <Button
                                   variant="secondary"
                                   size="sm"
@@ -291,10 +316,10 @@ export default function ProfilePage() {
                                     e.preventDefault()
                                     navigate(`/session/${session.id}`)
                                   }}
-                                  className="flex-1"
+                                  className={session.status === "completed" ? "w-full" : "flex-1"}
                                 >
                                   <UsersRound className="h-4 w-4 mr-2" />
-                                  Attendees
+                                  {session.status === "completed" ? "View Details" : "Attendees"}
                                 </Button>
                               </div>
                             </motion.div>
