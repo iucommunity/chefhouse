@@ -1,8 +1,7 @@
-import { useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { ChefHat, User, Plus, Calendar, MapPin, Users, Eye, BookmarkCheck, UsersRound, DollarSign } from 'lucide-react'
+import { ChefHat, User, Plus, Calendar, Users, Eye, UsersRound, DollarSign, CheckCircle2 } from 'lucide-react'
 import { auth } from '../config/firebase'
 import { firestoreService, sessionService } from '../services/firebase'
 import Button from '../components/ui/Button'
@@ -87,7 +86,7 @@ export default function ProfilePage() {
               </Button>
               <Button
                 onClick={() => navigate('/chef/session/create')}
-                variant="outline"
+                variant="secondary"
                 className="w-full md:w-auto"
               >
                 <Plus className="h-4 w-4 mr-2" />
@@ -95,7 +94,7 @@ export default function ProfilePage() {
               </Button>
               <Button
                 onClick={() => navigate('/chef/earnings')}
-                variant="outline"
+                variant="secondary"
                 className="w-full md:w-auto"
               >
                 <DollarSign className="h-4 w-4 mr-2" />
@@ -108,7 +107,7 @@ export default function ProfilePage() {
             <div className="flex flex-wrap gap-3">
               <Button
                 onClick={() => navigate('/joined')}
-                variant="outline"
+                variant="secondary"
                 className="w-full md:w-auto"
               >
                 <Calendar className="h-4 w-4 mr-2" />
@@ -116,7 +115,7 @@ export default function ProfilePage() {
               </Button>
               <Button
                 onClick={() => navigate('/saved')}
-                variant="outline"
+                variant="secondary"
                 className="w-full md:w-auto"
               >
                 <Eye className="h-4 w-4 mr-2" />
@@ -139,105 +138,179 @@ export default function ProfilePage() {
             </div>
 
             {sessions && sessions.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {sessions.map((session: any) => {
-                  const startDate = session.startDate?.toDate 
-                    ? session.startDate.toDate() 
-                    : (session.startDate?.seconds 
-                      ? new Date(session.startDate.seconds * 1000) 
-                      : null)
-                  
-                  return (
-                    <motion.div
-                      key={session.id}
-                      whileHover={{ scale: 1.02 }}
-                      className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow"
-                    >
-                      <Link to={`/session/${session.id}`} className="block">
-                        {session.imageUrl && (
-                          <img
-                            src={session.imageUrl}
-                            alt={session.title}
-                            className="w-full h-48 object-cover rounded-lg mb-4"
-                          />
-                        )}
-                        <div className="flex items-start justify-between mb-2">
-                          <h3 className="text-lg font-heading font-bold text-gray-900">
-                            {session.title || 'Untitled Session'}
-                          </h3>
-                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                            session.status === 'published' 
-                              ? 'bg-green-100 text-green-800'
-                              : session.status === 'draft'
-                              ? 'bg-gray-100 text-gray-800'
-                              : 'bg-yellow-100 text-yellow-800'
-                          }`}>
-                            {session.status}
-                          </span>
-                        </div>
-                        <p className="text-gray-600 text-sm mb-4 line-clamp-2">
-                          {session.purposeStatement || session.description}
-                        </p>
-                        <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
-                          {startDate && (
-                            <div className="flex items-center gap-1">
-                              <Calendar className="h-4 w-4" />
-                              {startDate.toLocaleDateString()}
-                            </div>
-                          )}
-                          <div className="flex items-center gap-1">
-                            <Users className="h-4 w-4" />
-                            {session.attendeeCount !== undefined 
-                              ? `${session.attendeeCount} / ${session.maxGuests} guests`
-                              : `${session.maxGuests} guests`}
-                            {session.isFull && (
-                              <span className="ml-1 text-xs text-red-600">Full</span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <span className="font-medium">
-                              {session.isFree ? 'Free' : `${session.currency || 'USD'} ${session.price || 0}`}
-                            </span>
-                          </div>
-                        </div>
-                      </Link>
-                      <div className="flex gap-2 pt-4 border-t border-gray-100">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={(e) => {
-                            e.preventDefault()
-                            navigate(`/chef/session/edit?id=${session.id}`)
-                          }}
-                          className="flex-1"
-                        >
-                          <Eye className="h-4 w-4 mr-2" />
-                          Edit
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={(e) => {
-                            e.preventDefault()
-                            navigate(`/session/${session.id}`)
-                          }}
-                          className="flex-1"
-                        >
-                          <UsersRound className="h-4 w-4 mr-2" />
-                          Attendees
-                        </Button>
-                      </div>
-                    </motion.div>
-                  )
-                })}
-              </div>
+              <>
+                {/* Completed Sessions */}
+                {sessions.filter((s: any) => s.status === "completed").length > 0 && (
+                  <div className="mb-8">
+                    <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4 flex items-center gap-2">
+                      <CheckCircle2 className="h-5 w-5 text-primary-500" />
+                      Completed Sessions
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      {sessions
+                        .filter((s: any) => s.status === "completed")
+                        .map((session: any) => {
+                          const startDate = session.startDate?.toDate 
+                            ? session.startDate.toDate() 
+                            : (session.startDate?.seconds 
+                              ? new Date(session.startDate.seconds * 1000) 
+                              : null)
+                          
+                          return (
+                            <motion.div
+                              key={session.id}
+                              whileHover={{ scale: 1.02 }}
+                              className="border border-primary-200 rounded-lg p-6 hover:shadow-md transition-shadow bg-primary-50/30"
+                            >
+                              <Link to={`/session/${session.id}`} className="block">
+                                {session.imageUrl && (
+                                  <img
+                                    src={session.imageUrl}
+                                    alt={session.title}
+                                    className="w-full h-48 object-cover rounded-lg mb-4"
+                                  />
+                                )}
+                                <h3 className="text-lg font-heading font-bold text-gray-900 mb-2">
+                                  {session.title}
+                                </h3>
+                                <p className="text-sm text-gray-600 mb-4 line-clamp-2">
+                                  {session.purposeStatement}
+                                </p>
+                                <div className="flex items-center gap-4 text-sm text-gray-500">
+                                  {startDate && (
+                                    <span className="flex items-center gap-1">
+                                      <Calendar className="h-4 w-4" />
+                                      {startDate.toLocaleDateString()}
+                                    </span>
+                                  )}
+                                  <span className="flex items-center gap-1">
+                                    <Users className="h-4 w-4" />
+                                    {session.attendeeCount || 0} / {session.maxGuests}
+                                  </span>
+                                </div>
+                                <div className="mt-4">
+                                  <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-medium">
+                                    Completed
+                                  </span>
+                                </div>
+                              </Link>
+                            </motion.div>
+                          )
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Other Sessions */}
+                {sessions.filter((s: any) => s.status !== "completed").length > 0 && (
+                  <div>
+                    <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4">
+                      Active Sessions
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      {sessions
+                        .filter((s: any) => s.status !== "completed")
+                        .map((session: any) => {
+                          const startDate = session.startDate?.toDate 
+                            ? session.startDate.toDate() 
+                            : (session.startDate?.seconds 
+                              ? new Date(session.startDate.seconds * 1000) 
+                              : null)
+                          
+                          return (
+                            <motion.div
+                              key={session.id}
+                              whileHover={{ scale: 1.02 }}
+                              className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow"
+                            >
+                              <Link to={`/session/${session.id}`} className="block">
+                                {session.imageUrl && (
+                                  <img
+                                    src={session.imageUrl}
+                                    alt={session.title}
+                                    className="w-full h-48 object-cover rounded-lg mb-4"
+                                  />
+                                )}
+                                <div className="flex items-start justify-between mb-2">
+                                  <h3 className="text-lg font-heading font-bold text-gray-900">
+                                    {session.title || 'Untitled Session'}
+                                  </h3>
+                                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                    session.status === 'published' 
+                                      ? 'bg-green-100 text-green-800'
+                                      : session.status === 'draft'
+                                      ? 'bg-gray-100 text-gray-800'
+                                      : 'bg-yellow-100 text-yellow-800'
+                                  }`}>
+                                    {session.status}
+                                  </span>
+                                </div>
+                                <p className="text-gray-600 text-sm mb-4 line-clamp-2">
+                                  {session.purposeStatement || session.description}
+                                </p>
+                                <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
+                                  {startDate && (
+                                    <div className="flex items-center gap-1">
+                                      <Calendar className="h-4 w-4" />
+                                      {startDate.toLocaleDateString()}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center gap-1">
+                                    <Users className="h-4 w-4" />
+                                    {session.attendeeCount !== undefined 
+                                      ? `${session.attendeeCount} / ${session.maxGuests} guests`
+                                      : `${session.maxGuests} guests`}
+                                    {session.isFull && (
+                                      <span className="ml-1 text-xs text-red-600">Full</span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <span className="font-medium">
+                                      {session.isFree ? 'Free' : `${session.currency || 'USD'} ${session.price || 0}`}
+                                    </span>
+                                  </div>
+                                </div>
+                              </Link>
+                              <div className="flex gap-2 pt-4 border-t border-gray-100">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.preventDefault()
+                                    navigate(`/chef/session/edit?id=${session.id}`)
+                                  }}
+                                  className="flex-1"
+                                >
+                                  <Eye className="h-4 w-4 mr-2" />
+                                  Edit
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.preventDefault()
+                                    navigate(`/session/${session.id}`)
+                                  }}
+                                  className="flex-1"
+                                >
+                                  <UsersRound className="h-4 w-4 mr-2" />
+                                  Attendees
+                                </Button>
+                              </div>
+                            </motion.div>
+                          )
+                        })}
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="text-center py-12">
                 <Eye className="h-12 w-12 text-gray-400 mx-auto mb-4" />
                 <p className="text-gray-600 mb-4">No sessions yet</p>
                 <Button
                   onClick={() => navigate('/chef/session/create')}
-                  variant="outline"
+                  variant="secondary"
                 >
                   <Plus className="h-4 w-4 mr-2" />
                   Create Your First Session

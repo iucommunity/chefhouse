@@ -1016,6 +1016,68 @@ export const updateSession = onCall(async (request) => {
 });
 
 /**
+ * Mark a session as completed (chef only)
+ */
+export const completeSession = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    const sessionRef = db.collection("sessions").doc(sessionId);
+    const sessionDoc = await sessionRef.get();
+
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+
+    // Verify ownership
+    if (sessionData.chefId !== auth.uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "You can only complete your own sessions"
+      );
+    }
+
+    // Only allow completing published sessions
+    if (sessionData.status !== "published") {
+      throw new HttpsError(
+        "failed-precondition",
+        `Only published sessions can be completed. Current status: ${sessionData.status}`
+      );
+    }
+
+    await sessionRef.update({
+      status: "completed",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`Session completed: ${sessionId} by chef ${auth.uid}`);
+
+    const updatedDoc = await sessionRef.get();
+    return serializeSessionData({
+      id: updatedDoc.id,
+      ...updatedDoc.data(),
+    });
+  } catch (error: any) {
+    logger.error("Complete session error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to complete session");
+  }
+});
+
+/**
  * Publish an session (only if draft)
  */
 export const publishSession = onCall(async (request) => {

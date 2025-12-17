@@ -274,6 +274,13 @@ export const sessionService = {
     return result.data as any
   },
 
+  // Mark session as completed
+  completeSession: async (sessionId: string) => {
+    const completeSessionFn = httpsCallable(functions, 'completeSession')
+    const result = await completeSessionFn({ sessionId })
+    return result.data as any
+  },
+
   // Unpublish session
   unpublishSession: async (sessionId: string) => {
     const unpublishSessionFn = httpsCallable(functions, 'unpublishSession')
@@ -285,6 +292,13 @@ export const sessionService = {
   cancelSession: async (sessionId: string) => {
     const cancelSessionFn = httpsCallable(functions, 'cancelSession')
     const result = await cancelSessionFn({ sessionId })
+    return result.data as any
+  },
+
+  // Mark session as completed
+  completeSession: async (sessionId: string) => {
+    const completeSessionFn = httpsCallable(functions, 'completeSession')
+    const result = await completeSessionFn({ sessionId })
     return result.data as any
   },
 
@@ -396,6 +410,44 @@ export const paymentService = {
   },
 }
 
+// Review Service
+export const reviewService = {
+  // Create review
+  createReview: async (reviewData: {
+    sessionId: string
+    rating: number
+    whatStoodOut?: string
+    asDescribed?: string
+    wouldAttendAgain?: string
+    privateFeedback?: string
+  }) => {
+    const createReviewFn = httpsCallable(functions, 'createReview')
+    const result = await createReviewFn(reviewData)
+    return result.data as any
+  },
+
+  // Get session reviews
+  getSessionReviews: async (sessionId: string) => {
+    const getSessionReviewsFn = httpsCallable(functions, 'getSessionReviews')
+    const result = await getSessionReviewsFn({ sessionId })
+    return result.data as any
+  },
+
+  // Get chef reviews
+  getChefReviews: async (chefId: string) => {
+    const getChefReviewsFn = httpsCallable(functions, 'getChefReviews')
+    const result = await getChefReviewsFn({ chefId })
+    return result.data as any
+  },
+
+  // Get chef private feedback
+  getChefPrivateFeedback: async () => {
+    const getChefPrivateFeedbackFn = httpsCallable(functions, 'getChefPrivateFeedback')
+    const result = await getChefPrivateFeedbackFn({})
+    return result.data as any
+  },
+}
+
 export default {
   auth: authService,
   firestore: firestoreService,
@@ -403,5 +455,6 @@ export default {
   chefProfile: chefProfileService,
   session: sessionService,
   payment: paymentService,
+  review: reviewService,
 }
 

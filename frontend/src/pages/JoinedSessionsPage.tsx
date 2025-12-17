@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { CheckCircle2, Calendar, Clock, ArrowLeft } from 'lucide-react'
+import { CheckCircle2, Calendar, Clock, ArrowLeft, Star } from 'lucide-react'
 import { sessionService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import { useNavigate } from 'react-router-dom'
@@ -30,10 +30,10 @@ export default function JoinedSessionsPage() {
     )
   }
 
-  // Separate upcoming and past sessions
+  // Separate upcoming, past, and completed sessions
   const now = new Date()
   const upcomingSessions = (joinedSessions || []).filter((session: any) => {
-    if (!session.startDate) return false
+    if (!session.startDate || session.status === "completed" || session.status === "canceled") return false
     const startDate = session.startDate?.toDate 
       ? session.startDate.toDate() 
       : (session.startDate?.seconds 
@@ -43,13 +43,17 @@ export default function JoinedSessionsPage() {
   })
 
   const pastSessions = (joinedSessions || []).filter((session: any) => {
-    if (!session.startDate) return false
+    if (!session.startDate || session.status === "completed" || session.status === "canceled") return false
     const startDate = session.startDate?.toDate 
       ? session.startDate.toDate() 
       : (session.startDate?.seconds 
         ? new Date(session.startDate.seconds * 1000) 
         : null)
     return startDate && startDate <= now
+  })
+
+  const completedSessions = (joinedSessions || []).filter((session: any) => {
+    return session.status === "completed"
   })
 
   return (
@@ -63,7 +67,7 @@ export default function JoinedSessionsPage() {
         >
           <div className="flex items-center gap-4 mb-4">
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={() => navigate(-1)}
               className="flex items-center gap-2"
@@ -136,12 +140,72 @@ export default function JoinedSessionsPage() {
               </motion.div>
             )}
 
-            {/* Past Sessions */}
-            {pastSessions.length > 0 && (
+            {/* Completed Sessions */}
+            {completedSessions.length > 0 && (
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2 }}
+                className="mb-12"
+              >
+                <div className="flex items-center gap-2 mb-6">
+                  <Star className="h-5 w-5 text-primary-500" />
+                  <h2 className="text-2xl font-heading font-bold text-gray-900">
+                    Completed Sessions
+                  </h2>
+                  <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-medium">
+                    {completedSessions.length}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {completedSessions.map((session: any) => (
+                    <motion.div
+                      key={session.id}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="relative"
+                    >
+                      <SessionPreviewCard
+                        id={session.id}
+                        title={session.title}
+                        purposeStatement={session.purposeStatement}
+                        category={session.category}
+                        startDate={session.startDate}
+                        duration={session.duration}
+                        locationType={session.locationType}
+                        address={session.address}
+                        maxGuests={session.maxGuests}
+                        price={session.price}
+                        currency={session.currency}
+                        isFree={session.isFree}
+                        imageUrl={session.imageUrl}
+                        chef={session.chef}
+                        attendeeCount={session.attendeeCount}
+                        remainingSeats={session.remainingSeats}
+                        isFull={session.isFull}
+                      />
+                      <div className="mt-4">
+                        <Button
+                          onClick={() => navigate(`/session/${session.id}?review=true`)}
+                          className="w-full"
+                          variant="primary"
+                        >
+                          <Star className="h-4 w-4 mr-2" />
+                          Leave a Review
+                        </Button>
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {/* Past Sessions (not yet completed) */}
+            {pastSessions.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.3 }}
               >
                 <div className="flex items-center gap-2 mb-6">
                   <Clock className="h-5 w-5 text-gray-500" />
@@ -180,7 +244,7 @@ export default function JoinedSessionsPage() {
             )}
 
             {/* Empty State */}
-            {upcomingSessions.length === 0 && pastSessions.length === 0 && (
+            {upcomingSessions.length === 0 && pastSessions.length === 0 && completedSessions.length === 0 && (
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
