@@ -3527,20 +3527,30 @@ export const createReview = onCall(async (request) => {
       throw new HttpsError("already-exists", "You have already reviewed this session");
     }
 
-    // Create review
-    const reviewData: Omit<ReviewData, "createdAt" | "sessionEndedAt" | "publishedAt"> = {
+    // Create review - only include fields that have values (no undefined)
+    const reviewData: any = {
       reviewerId: auth.uid,
       chefId: sessionData.chefId,
       sessionId,
       attendanceId,
       paymentId,
       rating,
-      whatStoodOut: whatStoodOut?.trim() || undefined,
-      asDescribed: asDescribed?.trim() || undefined,
-      wouldAttendAgain: wouldAttendAgain?.trim() || undefined,
-      privateFeedback: privateFeedback?.trim() || undefined,
       status: "published", // Auto-publish (can be moderated later)
     };
+
+    // Only add optional fields if they have values
+    if (whatStoodOut?.trim()) {
+      reviewData.whatStoodOut = whatStoodOut.trim();
+    }
+    if (asDescribed?.trim()) {
+      reviewData.asDescribed = asDescribed.trim();
+    }
+    if (wouldAttendAgain?.trim()) {
+      reviewData.wouldAttendAgain = wouldAttendAgain.trim();
+    }
+    if (privateFeedback?.trim()) {
+      reviewData.privateFeedback = privateFeedback.trim();
+    }
 
     const reviewRef = db.collection("reviews").doc();
     const nowTimestamp = admin.firestore.Timestamp.now();
