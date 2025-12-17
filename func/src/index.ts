@@ -1859,6 +1859,7 @@ async function sendNotification(
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    logger.info(`Attempting to send notification ${type} to user ${userId} for session ${sessionId}`);
     await sendFn();
 
     await notificationRef.update({
@@ -1866,14 +1867,23 @@ async function sendNotification(
       sentAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    logger.info(`Notification ${type} sent to user ${userId} for session ${sessionId}`);
+    logger.info(`Notification ${type} sent successfully to user ${userId} for session ${sessionId}`);
   } catch (error: any) {
-    logger.error(`Failed to send notification ${type} to user ${userId}`, error);
-    await notificationRef.update({
-      status: "failed",
-      failedAt: admin.firestore.FieldValue.serverTimestamp(),
-      errorMessage: error.message,
+    logger.error(`Failed to send notification ${type} to user ${userId}`, {
+      error: error.message,
+      stack: error.stack,
+      sessionId,
+      userId
     });
+    try {
+      await notificationRef.update({
+        status: "failed",
+        failedAt: admin.firestore.FieldValue.serverTimestamp(),
+        errorMessage: error.message,
+      });
+    } catch (updateError: any) {
+      logger.error(`Failed to update notification status: ${updateError.message}`);
+    }
     // Don't throw - notifications are non-critical
   }
 }
@@ -2505,92 +2515,127 @@ export const stripeWebhook = onRequest(
 
         // Get session and user data for notifications
         const sessionDoc = await db.collection("sessions").doc(paymentData.sessionId).get();
-        const payerDoc = await auth.getUser(paymentData.payerId);
-        const chefDoc = await auth.getUser(paymentData.chefId);
-        const chefProfileQuery = await db
-          .collection("chefProfiles")
-          .where("userId", "==", paymentData.chefId)
-          .limit(1)
-          .get();
+        
+        if (!sessionDoc.exists) {
+          logger.error(`Session ${paymentData.sessionId} not found for payment ${paymentId}`);
+        }
 
-        if (sessionDoc.exists && payerDoc.email) {
-          const sessionData = sessionDoc.data() as SessionData;
-          const chefName = chefProfileQuery.empty 
-            ? "Chef" 
-            : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
+        let payerDoc;
+        let chefDoc;
+        try {
+          payerDoc = await auth.getUser(paymentData.payerId);
+          chefDoc = await auth.getUser(paymentData.chefId);
+        } catch (error: any) {
+          logger.error(`Error getting user data for notifications: ${error.message}`, {
+            payerId: paymentData.payerId,
+            chefId: paymentData.chefId
+          });
+        }
 
-          // Send payment confirmation to fan
-          await sendNotification(
-            paymentData.payerId,
-            "payment_confirmation",
-            paymentData.sessionId,
-            async () => {
-              await emailService.sendPaymentConfirmation(
-                payerDoc.email!,
-                sessionData.title,
-                sessionData.startDate,
-                chefName,
-                sessionData.locationType,
-                sessionData.address,
-                paymentData.amount.totalAmount,
-                paymentData.amount.currency
-              );
-            }
-          );
+        // Send notifications (wrapped in try-catch to not block webhook response)
+        try {
+          if (sessionDoc.exists && payerDoc && payerDoc.email) {
+            const sessionData = sessionDoc.data() as SessionData;
+            const chefProfileQuery = await db
+              .collection("chefProfiles")
+              .where("userId", "==", paymentData.chefId)
+              .limit(1)
+              .get();
+            const chefName = chefProfileQuery.empty 
+              ? "Chef" 
+              : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
 
-          // Send new attendee notification to chef
-          if (chefDoc.email) {
-            const attendeeName = payerDoc.displayName || payerDoc.email.split("@")[0];
+            // Send payment confirmation to fan
+            logger.info(`Sending payment confirmation notification to ${payerDoc.email}`);
             await sendNotification(
-              paymentData.chefId,
-              "new_attendee",
+              paymentData.payerId,
+              "payment_confirmation",
               paymentData.sessionId,
               async () => {
-                await emailService.sendNewAttendeeNotification(
-                  chefDoc.email!,
+                await emailService.sendPaymentConfirmation(
+                  payerDoc.email!,
                   sessionData.title,
-                  attendeeName,
                   sessionData.startDate,
+                  chefName,
+                  sessionData.locationType,
+                  sessionData.address,
                   paymentData.amount.totalAmount,
                   paymentData.amount.currency
                 );
               }
             );
 
-            // Check if session is fully booked
-            const attendeesQuery = await db
-              .collection("sessionAttendees")
-              .where("sessionId", "==", paymentData.sessionId)
-              .where("status", "==", "joined")
-              .get();
-
-            if (attendeesQuery.size >= sessionData.maxGuests) {
+            // Send new attendee notification to chef
+            if (chefDoc && chefDoc.email) {
+              logger.info(`Sending new attendee notification to chef ${chefDoc.email}`);
+              const attendeeName = payerDoc.displayName || payerDoc.email.split("@")[0];
               await sendNotification(
                 paymentData.chefId,
-                "session_fully_booked",
+                "new_attendee",
                 paymentData.sessionId,
                 async () => {
-                  await emailService.sendSessionFullyBooked(
+                  await emailService.sendNewAttendeeNotification(
                     chefDoc.email!,
                     sessionData.title,
+                    attendeeName,
                     sessionData.startDate,
-                    sessionData.maxGuests
+                    paymentData.amount.totalAmount,
+                    paymentData.amount.currency
                   );
                 }
               );
+
+              // Check if session is fully booked
+              const attendeesQuery = await db
+                .collection("sessionAttendees")
+                .where("sessionId", "==", paymentData.sessionId)
+                .where("status", "==", "joined")
+                .get();
+
+              if (attendeesQuery.size >= sessionData.maxGuests) {
+                await sendNotification(
+                  paymentData.chefId,
+                  "session_fully_booked",
+                  paymentData.sessionId,
+                  async () => {
+                    await emailService.sendSessionFullyBooked(
+                      chefDoc.email!,
+                      sessionData.title,
+                      sessionData.startDate,
+                      sessionData.maxGuests
+                    );
+                  }
+                );
+              }
             }
+          } else {
+            logger.warn(`Cannot send notifications: sessionExists=${sessionDoc.exists}, payerEmail=${payerDoc?.email}, chefEmail=${chefDoc?.email}`);
           }
+        } catch (notificationError: any) {
+          logger.error("Error sending notifications (non-blocking)", {
+            error: notificationError.message,
+            stack: notificationError.stack,
+            paymentId
+          });
         }
 
-        logger.info(`Payment ${paymentId} confirmed for user ${paymentData.payerId}`);
+        logger.info(`Payment ${paymentId} confirmed for user ${paymentData.payerId}`, {
+          sessionExists: sessionDoc.exists,
+          payerEmail: payerDoc?.email,
+          chefEmail: chefDoc?.email
+        });
         res.status(200).send("OK");
         return;
-      } catch (error: any) {
-        logger.error("Error processing checkout.session.completed", error);
-        // Return 200 to prevent infinite retries
-        res.status(200).send("OK");
-        return;
-      }
+        } catch (error: any) {
+          logger.error("Error processing checkout.session.completed", {
+            error: error.message,
+            stack: error.stack,
+            paymentId: session.metadata?.paymentId
+          });
+          // Return 200 to prevent infinite retries
+          res.status(200).send("OK");
+          return;
+        }
     } else if (event.type === "charge.refunded") {
       const charge = event.data.object as Stripe.Charge;
 
