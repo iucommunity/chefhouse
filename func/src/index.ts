@@ -7,6 +7,7 @@
 import {setGlobalOptions} from "firebase-functions/v2";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {onRequest} from "firebase-functions/v2/https";
+import {onSchedule} from "firebase-functions/v2/scheduler";
 import * as logger from "firebase-functions/logger";
 import * as admin from "firebase-admin";
 import Stripe from "stripe";
@@ -1211,6 +1212,62 @@ export const cancelSession = onCall(async (request) => {
 
     logger.info(`Session canceled: ${sessionId} by chef ${auth.uid}`);
 
+    // Send cancellation notifications to all attendees
+    const canceledSessionData = sessionDoc.data() as SessionData;
+    const attendeesQuery = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("status", "==", "joined")
+      .get();
+
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", canceledSessionData.chefId)
+      .limit(1)
+      .get();
+    const chefName = chefProfileQuery.empty
+      ? "Chef"
+      : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
+
+    for (const attendeeDoc of attendeesQuery.docs) {
+      const attendeeData = attendeeDoc.data();
+      const userDoc = await admin.auth().getUser(attendeeData.userId);
+
+      if (userDoc.email) {
+        // Check if user has paid
+        const paymentQuery = await db
+          .collection("payments")
+          .where("sessionId", "==", sessionId)
+          .where("payerId", "==", attendeeData.userId)
+          .where("status", "==", "paid")
+          .limit(1)
+          .get();
+
+        const refundAmount = paymentQuery.empty
+          ? undefined
+          : (paymentQuery.docs[0].data() as PaymentData).amount.totalAmount;
+        const currency = paymentQuery.empty
+          ? undefined
+          : (paymentQuery.docs[0].data() as PaymentData).amount.currency;
+
+        await sendNotification(
+          attendeeData.userId,
+          "session_canceled",
+          sessionId,
+          async () => {
+            await emailService.sendSessionCanceled(
+              userDoc.email!,
+              canceledSessionData.title,
+              canceledSessionData.startDate,
+              chefName,
+              refundAmount,
+              currency
+            );
+          }
+        );
+      }
+    }
+
     const updatedDoc = await sessionRef.get();
     return serializeSessionData({
       id: updatedDoc.id,
@@ -1753,6 +1810,72 @@ interface PaymentData {
   refundReason?: string;
   chefPayoutStatus?: "pending_payout" | "paid_out";
   chefPayoutAmount?: number;
+}
+
+interface NotificationData {
+  userId: string;
+  type: 
+    | "payment_confirmation" 
+    | "session_reminder_24h" 
+    | "session_reminder_2h"
+    | "session_canceled"
+    | "session_completed"
+    | "new_attendee"
+    | "session_approaching"
+    | "session_fully_booked";
+  sessionId: string;
+  status: "pending" | "sent" | "failed";
+  createdAt: admin.firestore.Timestamp;
+  sentAt?: admin.firestore.Timestamp;
+  failedAt?: admin.firestore.Timestamp;
+  errorMessage?: string;
+  metadata?: {
+    [key: string]: any;
+  };
+}
+
+/**
+ * Helper function to send notification and track it
+ */
+async function sendNotification(
+  userId: string,
+  type: NotificationData["type"],
+  sessionId: string,
+  sendFn: () => Promise<void>,
+  metadata?: {[key: string]: any}
+): Promise<void> {
+  const notificationRef = db.collection("notifications").doc();
+  const notificationData: Omit<NotificationData, "createdAt"> = {
+    userId,
+    type,
+    sessionId,
+    status: "pending",
+    metadata,
+  };
+
+  try {
+    await notificationRef.set({
+      ...notificationData,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await sendFn();
+
+    await notificationRef.update({
+      status: "sent",
+      sentAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`Notification ${type} sent to user ${userId} for session ${sessionId}`);
+  } catch (error: any) {
+    logger.error(`Failed to send notification ${type} to user ${userId}`, error);
+    await notificationRef.update({
+      status: "failed",
+      failedAt: admin.firestore.FieldValue.serverTimestamp(),
+      errorMessage: error.message,
+    });
+    // Don't throw - notifications are non-critical
+  }
 }
 
 /**
@@ -2380,6 +2503,85 @@ export const stripeWebhook = onRequest(
           });
         }
 
+        // Get session and user data for notifications
+        const sessionDoc = await db.collection("sessions").doc(paymentData.sessionId).get();
+        const payerDoc = await auth.getUser(paymentData.payerId);
+        const chefDoc = await auth.getUser(paymentData.chefId);
+        const chefProfileQuery = await db
+          .collection("chefProfiles")
+          .where("userId", "==", paymentData.chefId)
+          .limit(1)
+          .get();
+
+        if (sessionDoc.exists && payerDoc.email) {
+          const sessionData = sessionDoc.data() as SessionData;
+          const chefName = chefProfileQuery.empty 
+            ? "Chef" 
+            : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
+
+          // Send payment confirmation to fan
+          await sendNotification(
+            paymentData.payerId,
+            "payment_confirmation",
+            paymentData.sessionId,
+            async () => {
+              await emailService.sendPaymentConfirmation(
+                payerDoc.email!,
+                sessionData.title,
+                sessionData.startDate,
+                chefName,
+                sessionData.locationType,
+                sessionData.address,
+                paymentData.amount.totalAmount,
+                paymentData.amount.currency
+              );
+            }
+          );
+
+          // Send new attendee notification to chef
+          if (chefDoc.email) {
+            const attendeeName = payerDoc.displayName || payerDoc.email.split("@")[0];
+            await sendNotification(
+              paymentData.chefId,
+              "new_attendee",
+              paymentData.sessionId,
+              async () => {
+                await emailService.sendNewAttendeeNotification(
+                  chefDoc.email!,
+                  sessionData.title,
+                  attendeeName,
+                  sessionData.startDate,
+                  paymentData.amount.totalAmount,
+                  paymentData.amount.currency
+                );
+              }
+            );
+
+            // Check if session is fully booked
+            const attendeesQuery = await db
+              .collection("sessionAttendees")
+              .where("sessionId", "==", paymentData.sessionId)
+              .where("status", "==", "joined")
+              .get();
+
+            if (attendeesQuery.size >= sessionData.maxGuests) {
+              await sendNotification(
+                paymentData.chefId,
+                "session_fully_booked",
+                paymentData.sessionId,
+                async () => {
+                  await emailService.sendSessionFullyBooked(
+                    chefDoc.email!,
+                    sessionData.title,
+                    sessionData.startDate,
+                    sessionData.maxGuests
+                  );
+                }
+              );
+            }
+          }
+        }
+
         logger.info(`Payment ${paymentId} confirmed for user ${paymentData.payerId}`);
         res.status(200).send("OK");
         return;
@@ -2639,3 +2841,337 @@ export const getUserPayments = onCall(async (request) => {
     throw new HttpsError("internal", error.message || "Failed to get payments");
   }
 });
+
+/**
+ * Scheduled function to send session reminders (24 hours before)
+ * Runs every hour
+ */
+export const send24HourReminders = onSchedule(
+  {
+    schedule: "every 1 hours",
+    timeZone: "UTC",
+  },
+  async () => {
+    try {
+      const now = admin.firestore.Timestamp.now();
+      const oneDayFromNow = admin.firestore.Timestamp.fromMillis(
+        now.toMillis() + 24 * 60 * 60 * 1000
+      );
+
+      // Find sessions starting in ~24 hours (within 1 hour window)
+      const sessionsQuery = await db
+        .collection("sessions")
+        .where("status", "==", "published")
+        .where("startDate", ">=", now)
+        .where("startDate", "<=", oneDayFromNow)
+        .get();
+
+      logger.info(`Found ${sessionsQuery.size} sessions for 24h reminders`);
+
+      for (const sessionDoc of sessionsQuery.docs) {
+        const sessionData = sessionDoc.data() as SessionData;
+        const sessionStart = sessionData.startDate.toMillis();
+        const hoursUntil = (sessionStart - now.toMillis()) / (1000 * 60 * 60);
+
+        // Only send if between 23-25 hours before (1 hour window)
+        if (hoursUntil >= 23 && hoursUntil <= 25) {
+          // Get all paid attendees
+          const attendeesQuery = await db
+            .collection("sessionAttendees")
+            .where("sessionId", "==", sessionDoc.id)
+            .where("status", "==", "joined")
+            .get();
+
+          // Get payments for these attendees
+          const paymentsQuery = await db
+            .collection("payments")
+            .where("sessionId", "==", sessionDoc.id)
+            .where("status", "==", "paid")
+            .get();
+
+          const paidAttendeeIds = new Set(
+            paymentsQuery.docs.map((doc) => doc.data().attendanceId)
+          );
+
+          // Send reminders to paid attendees
+          for (const attendeeDoc of attendeesQuery.docs) {
+            if (paidAttendeeIds.has(attendeeDoc.id)) {
+              const attendeeData = attendeeDoc.data();
+              const userDoc = await auth.getUser(attendeeData.userId);
+              const chefProfileQuery = await db
+                .collection("chefProfiles")
+                .where("userId", "==", sessionData.chefId)
+                .limit(1)
+                .get();
+              const chefName = chefProfileQuery.empty
+                ? "Chef"
+                : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
+
+              // Check if reminder already sent
+              const existingNotification = await db
+                .collection("notifications")
+                .where("userId", "==", attendeeData.userId)
+                .where("sessionId", "==", sessionDoc.id)
+                .where("type", "==", "session_reminder_24h")
+                .limit(1)
+                .get();
+
+              if (existingNotification.empty && userDoc.email) {
+                await sendNotification(
+                  attendeeData.userId,
+                  "session_reminder_24h",
+                  sessionDoc.id,
+                  async () => {
+                    await emailService.sendSessionReminder(
+                      userDoc.email!,
+                      sessionData.title,
+                      sessionData.startDate,
+                      chefName,
+                      sessionData.locationType,
+                      sessionData.address,
+                      24
+                    );
+                  }
+                );
+              }
+            }
+          }
+
+          // Send reminder to chef
+          const chefDoc = await auth.getUser(sessionData.chefId);
+          const attendeesCount = attendeesQuery.size;
+          const existingChefNotification = await db
+            .collection("notifications")
+            .where("userId", "==", sessionData.chefId)
+            .where("sessionId", "==", sessionDoc.id)
+            .where("type", "==", "session_approaching")
+            .limit(1)
+            .get();
+
+          if (existingChefNotification.empty && chefDoc.email) {
+            await sendNotification(
+              sessionData.chefId,
+              "session_approaching",
+              sessionDoc.id,
+              async () => {
+                await emailService.sendSessionApproaching(
+                  chefDoc.email!,
+                  sessionData.title,
+                  sessionData.startDate,
+                  attendeesCount,
+                  sessionData.maxGuests
+                );
+              }
+            );
+          }
+        }
+      }
+    } catch (error: any) {
+      logger.error("Error sending 24h reminders", error);
+    }
+  }
+);
+
+/**
+ * Scheduled function to send session reminders (2 hours before)
+ * Runs every 15 minutes
+ */
+export const send2HourReminders = onSchedule(
+  {
+    schedule: "every 15 minutes",
+    timeZone: "UTC",
+  },
+  async () => {
+    try {
+      const now = admin.firestore.Timestamp.now();
+      const twoHoursFromNow = admin.firestore.Timestamp.fromMillis(
+        now.toMillis() + 2 * 60 * 60 * 1000
+      );
+
+      // Find sessions starting in ~2 hours (within 15 minute window)
+      const sessionsQuery = await db
+        .collection("sessions")
+        .where("status", "==", "published")
+        .where("startDate", ">=", now)
+        .where("startDate", "<=", twoHoursFromNow)
+        .get();
+
+      logger.info(`Found ${sessionsQuery.size} sessions for 2h reminders`);
+
+      for (const sessionDoc of sessionsQuery.docs) {
+        const sessionData = sessionDoc.data() as SessionData;
+        const sessionStart = sessionData.startDate.toMillis();
+        const hoursUntil = (sessionStart - now.toMillis()) / (1000 * 60 * 60);
+
+        // Only send if between 1.75-2.25 hours before (30 minute window)
+        if (hoursUntil >= 1.75 && hoursUntil <= 2.25) {
+          // Get all paid attendees
+          const attendeesQuery = await db
+            .collection("sessionAttendees")
+            .where("sessionId", "==", sessionDoc.id)
+            .where("status", "==", "joined")
+            .get();
+
+          const paymentsQuery = await db
+            .collection("payments")
+            .where("sessionId", "==", sessionDoc.id)
+            .where("status", "==", "paid")
+            .get();
+
+          const paidAttendeeIds = new Set(
+            paymentsQuery.docs.map((doc) => doc.data().attendanceId)
+          );
+
+          // Send reminders to paid attendees
+          for (const attendeeDoc of attendeesQuery.docs) {
+            if (paidAttendeeIds.has(attendeeDoc.id)) {
+              const attendeeData = attendeeDoc.data();
+              const userDoc = await auth.getUser(attendeeData.userId);
+              const chefProfileQuery = await db
+                .collection("chefProfiles")
+                .where("userId", "==", sessionData.chefId)
+                .limit(1)
+                .get();
+              const chefName = chefProfileQuery.empty
+                ? "Chef"
+                : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
+
+              // Check if reminder already sent
+              const existingNotification = await db
+                .collection("notifications")
+                .where("userId", "==", attendeeData.userId)
+                .where("sessionId", "==", sessionDoc.id)
+                .where("type", "==", "session_reminder_2h")
+                .limit(1)
+                .get();
+
+              if (existingNotification.empty && userDoc.email) {
+                await sendNotification(
+                  attendeeData.userId,
+                  "session_reminder_2h",
+                  sessionDoc.id,
+                  async () => {
+                    await emailService.sendSessionReminder(
+                      userDoc.email!,
+                      sessionData.title,
+                      sessionData.startDate,
+                      chefName,
+                      sessionData.locationType,
+                      sessionData.address,
+                      2
+                    );
+                  }
+                );
+              }
+            }
+          }
+        }
+      }
+    } catch (error: any) {
+      logger.error("Error sending 2h reminders", error);
+    }
+  }
+);
+
+/**
+ * Scheduled function to send session completion follow-up notifications
+ * Runs every hour
+ */
+export const sendCompletionNotifications = onSchedule(
+  {
+    schedule: "every 1 hours",
+    timeZone: "UTC",
+  },
+  async () => {
+    try {
+      const now = admin.firestore.Timestamp.now();
+      const oneHourAgo = admin.firestore.Timestamp.fromMillis(
+        now.toMillis() - 60 * 60 * 1000
+      );
+
+      // Find sessions that ended in the last hour
+      const sessionsQuery = await db
+        .collection("sessions")
+        .where("status", "==", "published")
+        .where("startDate", "<=", oneHourAgo)
+        .get();
+
+      logger.info(`Found ${sessionsQuery.size} sessions to check for completion`);
+
+      for (const sessionDoc of sessionsQuery.docs) {
+        const sessionData = sessionDoc.data() as SessionData;
+        const sessionEnd = sessionData.startDate.toMillis() + sessionData.duration * 60 * 1000;
+        const hoursSinceEnd = (now.toMillis() - sessionEnd) / (1000 * 60 * 60);
+
+        // Only send if session ended in the last hour (0-1 hours ago)
+        if (hoursSinceEnd >= 0 && hoursSinceEnd <= 1) {
+          // Mark session as completed
+          await sessionDoc.ref.update({
+            status: "completed",
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+
+          // Get all paid attendees
+          const attendeesQuery = await db
+            .collection("sessionAttendees")
+            .where("sessionId", "==", sessionDoc.id)
+            .where("status", "==", "joined")
+            .get();
+
+          const paymentsQuery = await db
+            .collection("payments")
+            .where("sessionId", "==", sessionDoc.id)
+            .where("status", "==", "paid")
+            .get();
+
+          const paidAttendeeIds = new Set(
+            paymentsQuery.docs.map((doc) => doc.data().attendanceId)
+          );
+
+          const chefProfileQuery = await db
+            .collection("chefProfiles")
+            .where("userId", "==", sessionData.chefId)
+            .limit(1)
+            .get();
+          const chefName = chefProfileQuery.empty
+            ? "Chef"
+            : (chefProfileQuery.docs[0].data() as any).displayName || "Chef";
+
+          // Send completion notifications to paid attendees
+          for (const attendeeDoc of attendeesQuery.docs) {
+            if (paidAttendeeIds.has(attendeeDoc.id)) {
+              const attendeeData = attendeeDoc.data();
+              const userDoc = await auth.getUser(attendeeData.userId);
+
+              // Check if completion notification already sent
+              const existingNotification = await db
+                .collection("notifications")
+                .where("userId", "==", attendeeData.userId)
+                .where("sessionId", "==", sessionDoc.id)
+                .where("type", "==", "session_completed")
+                .limit(1)
+                .get();
+
+              if (existingNotification.empty && userDoc.email) {
+                await sendNotification(
+                  attendeeData.userId,
+                  "session_completed",
+                  sessionDoc.id,
+                  async () => {
+                    await emailService.sendSessionCompleted(
+                      userDoc.email!,
+                      sessionData.title,
+                      chefName
+                    );
+                  }
+                );
+              }
+            }
+          }
+        }
+      }
+    } catch (error: any) {
+      logger.error("Error sending completion notifications", error);
+    }
+  }
+);

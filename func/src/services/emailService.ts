@@ -147,6 +147,274 @@ class EmailService {
 
     await this.sendEmail(emailContent);
   }
+
+  // Notification email templates
+  private formatDate(timestamp: any): string {
+    if (!timestamp) return 'TBD';
+    const date = timestamp.seconds 
+      ? new Date(timestamp.seconds * 1000)
+      : timestamp instanceof Date 
+        ? timestamp 
+        : new Date(timestamp);
+    return date.toLocaleString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short'
+    });
+  }
+
+  private formatLocation(locationType: string, address?: any): string {
+    if (locationType === 'restaurant' && address) {
+      return `${address.street || ''} ${address.city}, ${address.state || ''} ${address.zipCode || ''}`.trim();
+    }
+    if (locationType === 'private_venue') return 'Private Venue (details provided after booking)';
+    if (locationType === 'outdoor') return 'Outdoor Location (details provided after booking)';
+    if (locationType === 'chef_provided') return 'Chef-Provided Location (details provided after booking)';
+    return 'Location details to be confirmed';
+  }
+
+  // For Fans
+  async sendPaymentConfirmation(
+    email: string,
+    sessionTitle: string,
+    sessionDate: any,
+    chefName: string,
+    locationType: string,
+    address: any,
+    totalAmount: number,
+    currency: string
+  ): Promise<void> {
+    const formattedDate = this.formatDate(sessionDate);
+    const location = this.formatLocation(locationType, address);
+
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `Payment Confirmed: ${sessionTitle}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">Payment Confirmed</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">Your payment has been successfully processed.</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Chef:</strong> ${chefName}</p>
+            <p style="margin: 8px 0;"><strong>Date & Time:</strong> ${formattedDate}</p>
+            <p style="margin: 8px 0;"><strong>Location:</strong> ${location}</p>
+            <p style="margin: 8px 0;"><strong>Amount Paid:</strong> ${currency} ${totalAmount.toFixed(2)}</p>
+          </div>
+
+          <p style="color: #666; font-size: 14px;">You'll receive reminder emails 24 hours and 2 hours before your session.</p>
+          <p style="color: #666; font-size: 14px; margin-top: 10px;">We're excited to have you join us!</p>
+        </div>
+      `,
+      text: `Payment Confirmed: ${sessionTitle}\n\nChef: ${chefName}\nDate: ${formattedDate}\nLocation: ${location}\nAmount: ${currency} ${totalAmount.toFixed(2)}`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
+
+  async sendSessionReminder(
+    email: string,
+    sessionTitle: string,
+    sessionDate: any,
+    chefName: string,
+    locationType: string,
+    address: any,
+    hoursUntil: number
+  ): Promise<void> {
+    const formattedDate = this.formatDate(sessionDate);
+    const location = this.formatLocation(locationType, address);
+    const timeText = hoursUntil === 24 ? '24 hours' : '2 hours';
+
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `Reminder: ${sessionTitle} in ${timeText}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">Session Reminder</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">Your session is coming up in ${timeText}!</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Chef:</strong> ${chefName}</p>
+            <p style="margin: 8px 0;"><strong>Date & Time:</strong> ${formattedDate}</p>
+            <p style="margin: 8px 0;"><strong>Location:</strong> ${location}</p>
+          </div>
+
+          <p style="color: #333; font-size: 14px; margin-top: 20px;">We look forward to seeing you there!</p>
+        </div>
+      `,
+      text: `Reminder: ${sessionTitle} in ${timeText}\n\nChef: ${chefName}\nDate: ${formattedDate}\nLocation: ${location}`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
+
+  async sendSessionCanceled(
+    email: string,
+    sessionTitle: string,
+    sessionDate: any,
+    chefName: string,
+    refundAmount?: number,
+    currency?: string
+  ): Promise<void> {
+    const formattedDate = this.formatDate(sessionDate);
+    const refundText = refundAmount && currency 
+      ? `<p style="margin: 8px 0;"><strong>Refund Amount:</strong> ${currency} ${refundAmount.toFixed(2)}</p><p style="color: #666; font-size: 14px; margin-top: 10px;">Your refund will be processed within 5-10 business days.</p>`
+      : '';
+
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `Session Canceled: ${sessionTitle}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">Session Canceled</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">We're sorry to inform you that the following session has been canceled.</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Chef:</strong> ${chefName}</p>
+            <p style="margin: 8px 0;"><strong>Date & Time:</strong> ${formattedDate}</p>
+            ${refundText}
+          </div>
+
+          <p style="color: #666; font-size: 14px;">We apologize for any inconvenience. Please check out other available sessions on ChefHouse.</p>
+        </div>
+      `,
+      text: `Session Canceled: ${sessionTitle}\n\nChef: ${chefName}\nDate: ${formattedDate}${refundAmount && currency ? `\nRefund: ${currency} ${refundAmount.toFixed(2)}` : ''}`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
+
+  async sendSessionCompleted(
+    email: string,
+    sessionTitle: string,
+    chefName: string
+  ): Promise<void> {
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `Thank you for joining: ${sessionTitle}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">Thank You!</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">We hope you enjoyed your session with ${chefName}.</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Chef:</strong> ${chefName}</p>
+          </div>
+
+          <p style="color: #333; font-size: 14px; margin-top: 20px;">We'd love to hear about your experience. Check out more sessions and share your feedback!</p>
+        </div>
+      `,
+      text: `Thank you for joining: ${sessionTitle}\n\nChef: ${chefName}\n\nWe hope you enjoyed your session!`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
+
+  // For Chefs
+  async sendNewAttendeeNotification(
+    email: string,
+    sessionTitle: string,
+    attendeeName: string,
+    sessionDate: any,
+    totalAmount: number,
+    currency: string
+  ): Promise<void> {
+    const formattedDate = this.formatDate(sessionDate);
+
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `New Attendee: ${sessionTitle}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">New Attendee Joined</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">Someone has joined and paid for your session.</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Attendee:</strong> ${attendeeName}</p>
+            <p style="margin: 8px 0;"><strong>Date & Time:</strong> ${formattedDate}</p>
+            <p style="margin: 8px 0;"><strong>Payment Received:</strong> ${currency} ${totalAmount.toFixed(2)}</p>
+          </div>
+
+          <p style="color: #666; font-size: 14px;">You'll receive a reminder 24 hours before the session starts.</p>
+        </div>
+      `,
+      text: `New Attendee: ${sessionTitle}\n\nAttendee: ${attendeeName}\nDate: ${formattedDate}\nPayment: ${currency} ${totalAmount.toFixed(2)}`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
+
+  async sendSessionApproaching(
+    email: string,
+    sessionTitle: string,
+    sessionDate: any,
+    attendeeCount: number,
+    maxGuests: number
+  ): Promise<void> {
+    const formattedDate = this.formatDate(sessionDate);
+
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `Reminder: ${sessionTitle} starts in 24 hours`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">Session Reminder</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">Your session is starting in 24 hours.</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Date & Time:</strong> ${formattedDate}</p>
+            <p style="margin: 8px 0;"><strong>Attendees:</strong> ${attendeeCount} / ${maxGuests}</p>
+          </div>
+
+          <p style="color: #333; font-size: 14px; margin-top: 20px;">Make sure you're prepared and ready to welcome your guests!</p>
+        </div>
+      `,
+      text: `Reminder: ${sessionTitle} starts in 24 hours\n\nDate: ${formattedDate}\nAttendees: ${attendeeCount} / ${maxGuests}`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
+
+  async sendSessionFullyBooked(
+    email: string,
+    sessionTitle: string,
+    sessionDate: any,
+    maxGuests: number
+  ): Promise<void> {
+    const formattedDate = this.formatDate(sessionDate);
+
+    const emailContent: EmailOptions = {
+      to: email,
+      subject: `Session Fully Booked: ${sessionTitle}`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h1 style="color: #8B2635; margin-bottom: 10px;">Session Fully Booked</h1>
+          <p style="font-size: 16px; color: #333; margin-bottom: 30px;">Great news! Your session has reached full capacity.</p>
+          
+          <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+            <h2 style="color: #8B2635; margin-top: 0;">${sessionTitle}</h2>
+            <p style="margin: 8px 0;"><strong>Date & Time:</strong> ${formattedDate}</p>
+            <p style="margin: 8px 0;"><strong>Capacity:</strong> ${maxGuests} guests</p>
+          </div>
+
+          <p style="color: #333; font-size: 14px; margin-top: 20px;">All ${maxGuests} spots have been filled. You're all set!</p>
+        </div>
+      `,
+      text: `Session Fully Booked: ${sessionTitle}\n\nDate: ${formattedDate}\nCapacity: ${maxGuests} guests`,
+    };
+
+    await this.sendEmail(emailContent);
+  }
 }
 
 export default new EmailService();
