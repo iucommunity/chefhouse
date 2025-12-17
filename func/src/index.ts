@@ -3452,18 +3452,21 @@ export const createReview = onCall(async (request) => {
 
     const sessionData = sessionDoc.data() as SessionData;
 
-    // Check session is completed
-    if (sessionData.status !== "completed") {
-      throw new HttpsError(
-        "failed-precondition",
-        "Reviews can only be submitted for completed sessions"
-      );
-    }
-
     // Check review window (7 days after session end)
     const sessionEnd = sessionData.startDate.toMillis() + sessionData.duration * 60 * 1000;
     const now = Date.now();
     const daysSinceEnd = (now - sessionEnd) / (1000 * 60 * 60 * 24);
+
+    // Check if session has ended (either status is "completed" OR session end time has passed)
+    const hasSessionEnded = daysSinceEnd >= 0;
+    const isSessionCompleted = sessionData.status === "completed";
+
+    if (!hasSessionEnded && !isSessionCompleted) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Reviews can only be submitted for completed sessions or sessions that have ended"
+      );
+    }
 
     if (daysSinceEnd < 0) {
       throw new HttpsError("failed-precondition", "Session has not ended yet");
