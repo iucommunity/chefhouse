@@ -193,10 +193,23 @@ export default function SessionDetailPage() {
 
   const isSessionCompleted = session?.status === 'completed' || hasSessionEnded()
 
-  // Check if user can review (session completed/ended, paid, attended)
+  // Check if user has already reviewed this session
+  const { data: sessionReviews } = useQuery({
+    queryKey: ['sessionReviews', id],
+    queryFn: async () => {
+      if (!id) return []
+      return await reviewService.getSessionReviews(id)
+    },
+    enabled: !!id && !!auth.currentUser,
+  })
+
+  const hasUserReviewed = sessionReviews?.some((review: any) => review.reviewerId === auth.currentUser?.uid) || false
+
+  // Check if user can review (session completed/ended, paid, attended, and hasn't reviewed yet)
   const canReview = isSessionCompleted && 
                     userJoined && 
-                    (session?.isFree || paymentStatus === 'paid')
+                    (session?.isFree || paymentStatus === 'paid') &&
+                    !hasUserReviewed
 
   // Review mutation
   const reviewMutation = useMutation({
@@ -218,6 +231,7 @@ export default function SessionDetailPage() {
       toast.success('Review submitted successfully!')
       setSearchParams({}) // Remove review param
       queryClient.invalidateQueries({ queryKey: ['session', id] })
+      queryClient.invalidateQueries({ queryKey: ['sessionReviews', id] }) // Refresh reviews to hide button
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to submit review')
@@ -557,19 +571,16 @@ export default function SessionDetailPage() {
                 ) : (
                   <>
                     {isSessionCompleted ? (
-                      // Session completed - show review prompt or completion message
+                      // Session completed - show completion message
                       <div className="bg-gray-50 border border-gray-200 rounded-lg p-6 text-center">
                         <CheckCircle2 className="h-8 w-8 text-gray-400 mx-auto mb-2" />
                         <p className="text-sm font-medium text-gray-900 mb-1">Session Completed</p>
                         <p className="text-xs text-gray-600 mb-4">This session has ended</p>
-                        {canReview && !showReviewForm && (
-                          <Button
-                            onClick={() => setSearchParams({ review: 'true' })}
-                            variant="primary"
-                          >
-                            <Star className="h-4 w-4 mr-2" />
-                            Leave a Review
-                          </Button>
+                        {hasUserReviewed && (
+                          <div className="bg-green-50 border border-green-200 rounded-lg p-3 mt-2">
+                            <p className="text-sm font-medium text-green-900">Review Submitted</p>
+                            <p className="text-xs text-green-700 mt-1">Thank you for your feedback!</p>
+                          </div>
                         )}
                       </div>
                     ) : (
