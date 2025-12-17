@@ -2410,6 +2410,13 @@ export const stripeWebhook = onRequest(
     maxInstances: 10,
   },
   async (req, res) => {
+    logger.info(`[WEBHOOK] Webhook called`, {
+      method: req.method,
+      hasBody: !!req.body,
+      bodyType: typeof req.body,
+      headers: Object.keys(req.headers)
+    });
+
     const sig = req.headers["stripe-signature"] as string;
 
     if (!sig) {
@@ -2479,12 +2486,20 @@ export const stripeWebhook = onRequest(
     }
 
     // Handle the event
+    logger.info(`[WEBHOOK] Received event type: ${event.type}`, { eventId: event.id });
+    
     if (event.type === "checkout.session.completed") {
       const session = event.data.object as Stripe.Checkout.Session;
+      logger.info(`[WEBHOOK] Processing checkout.session.completed`, {
+        sessionId: session.id,
+        paymentIntent: session.payment_intent,
+        metadata: session.metadata
+      });
 
       try {
         // Get payment from metadata
         const paymentId = session.metadata?.paymentId;
+        logger.info(`[WEBHOOK] Payment ID from metadata: ${paymentId}`);
         if (!paymentId) {
           logger.error("Payment ID missing from checkout session metadata");
           res.status(200).send("OK");
@@ -2499,29 +2514,60 @@ export const stripeWebhook = onRequest(
         }
 
         const paymentData = paymentDoc.data() as PaymentData;
+        logger.info(`[WEBHOOK] Payment data retrieved`, {
+          paymentId,
+          currentStatus: paymentData.status,
+          payerId: paymentData.payerId,
+          chefId: paymentData.chefId,
+          sessionId: paymentData.sessionId
+        });
 
         // Idempotency check
         if (paymentData.status === "paid") {
-          logger.info(`Payment ${paymentId} already marked as paid`);
+          logger.warn(`[WEBHOOK] Payment ${paymentId} already marked as paid - this means notifications were already sent or webhook was called twice`);
           res.status(200).send("OK");
           return;
         }
 
+        logger.info(`[WEBHOOK] Payment ${paymentId} status is ${paymentData.status}, proceeding with payment confirmation`);
+
         // Update payment status
+        logger.info(`[WEBHOOK] Updating payment status to paid`, { paymentId });
         await paymentDoc.ref.update({
           status: "paid",
           paidAt: admin.firestore.FieldValue.serverTimestamp(),
           stripePaymentIntentId: session.payment_intent as string,
         });
+        logger.info(`[WEBHOOK] Payment status updated successfully`);
 
         // Update attendance status (keep as "joined" but mark as paid)
-        const attendanceDoc = await db
-          .collection("sessionAttendees")
-          .doc(paymentData.attendanceId)
-          .get();
-        if (attendanceDoc.exists) {
-          await attendanceDoc.ref.update({
-            // Status remains "joined" - payment is separate
+        // Note: We don't need to update attendance here since payment status is tracked separately
+        // The attendance status remains "joined" and payment status is in the payments collection
+
+        logger.info(`[WEBHOOK] About to start notification process`, {
+          paymentId,
+          payerId: paymentData.payerId,
+          chefId: paymentData.chefId,
+          sessionId: paymentData.sessionId
+        });
+
+        // TEST: Create a notification document unconditionally to verify webhook execution
+        try {
+          logger.info(`[WEBHOOK] Creating test notification document to verify webhook execution`);
+          const testNotificationRef = db.collection("notifications").doc();
+          await testNotificationRef.set({
+            userId: paymentData.payerId,
+            type: "payment_confirmation",
+            sessionId: paymentData.sessionId,
+            status: "pending",
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            metadata: { test: true, paymentId, webhookExecuted: true }
+          });
+          logger.info(`[WEBHOOK] Test notification document created successfully: ${testNotificationRef.id}`);
+        } catch (testError: any) {
+          logger.error(`[WEBHOOK] Failed to create test notification document`, {
+            error: testError.message,
+            stack: testError.stack
           });
         }
 
