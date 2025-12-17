@@ -1834,6 +1834,37 @@ interface NotificationData {
   };
 }
 
+interface ReviewData {
+  reviewerId: string; // Fan who wrote the review
+  chefId: string; // Chef being reviewed
+  sessionId: string;
+  attendanceId: string; // Reference to sessionAttendees document
+  paymentId: string; // Reference to payment document (proves they paid)
+  
+  // Rating (1-5)
+  rating: number;
+  
+  // Structured feedback
+  whatStoodOut?: string; // What stood out?
+  asDescribed?: string; // Was it as described?
+  wouldAttendAgain?: string; // Would you attend again?
+  
+  // Optional private feedback
+  privateFeedback?: string; // Private message to chef
+  
+  // Status
+  status: "pending" | "published" | "hidden" | "deleted";
+  
+  // Timing
+  createdAt: admin.firestore.Timestamp;
+  publishedAt?: admin.firestore.Timestamp;
+  sessionEndedAt: admin.firestore.Timestamp; // When session ended (for timing window)
+  
+  // Moderation
+  reported?: boolean;
+  moderationNotes?: string;
+}
+
 /**
  * Helper function to send notification and track it
  */
@@ -3307,3 +3338,487 @@ export const sendCompletionNotifications = onSchedule(
     }
   }
 );
+
+// ============================================================================
+// REVIEWS & REPUTATION SYSTEM
+// ============================================================================
+
+/**
+ * Review window duration in days (reviews can be submitted within this window after session ends)
+ */
+const REVIEW_WINDOW_DAYS = 7;
+
+/**
+ * Create a review for a completed session
+ * Eligibility checks:
+ * - User must have paid for the session
+ * - Session must be completed
+ * - Review must be submitted within the review window
+ * - User can only review once per session
+ */
+export const createReview = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const data = request.data as {
+      sessionId: string;
+      rating: number;
+      whatStoodOut?: string;
+      asDescribed?: string;
+      wouldAttendAgain?: string;
+      privateFeedback?: string;
+    };
+
+    const {sessionId, rating, whatStoodOut, asDescribed, wouldAttendAgain, privateFeedback} = data;
+
+    if (!sessionId || !rating) {
+      throw new HttpsError("invalid-argument", "Session ID and rating are required");
+    }
+
+    if (rating < 1 || rating > 5 || !Number.isInteger(rating)) {
+      throw new HttpsError("invalid-argument", "Rating must be an integer between 1 and 5");
+    }
+
+    // Get session
+    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+
+    // Check session is completed
+    if (sessionData.status !== "completed") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Reviews can only be submitted for completed sessions"
+      );
+    }
+
+    // Check review window (7 days after session end)
+    const sessionEnd = sessionData.startDate.toMillis() + sessionData.duration * 60 * 1000;
+    const now = Date.now();
+    const daysSinceEnd = (now - sessionEnd) / (1000 * 60 * 60 * 24);
+
+    if (daysSinceEnd < 0) {
+      throw new HttpsError("failed-precondition", "Session has not ended yet");
+    }
+
+    if (daysSinceEnd > REVIEW_WINDOW_DAYS) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Review window has closed. Reviews must be submitted within ${REVIEW_WINDOW_DAYS} days after session ends.`
+      );
+    }
+
+    // Check user attended and paid
+    const attendanceQuery = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("userId", "==", auth.uid)
+      .where("status", "==", "joined")
+      .limit(1)
+      .get();
+
+    if (attendanceQuery.empty) {
+      throw new HttpsError(
+        "permission-denied",
+        "You must have attended this session to leave a review"
+      );
+    }
+
+    const attendanceId = attendanceQuery.docs[0].id;
+
+    // Check payment
+    const paymentQuery = await db
+      .collection("payments")
+      .where("sessionId", "==", sessionId)
+      .where("payerId", "==", auth.uid)
+      .where("status", "==", "paid")
+      .limit(1)
+      .get();
+
+    if (paymentQuery.empty) {
+      throw new HttpsError(
+        "permission-denied",
+        "You must have paid for this session to leave a review"
+      );
+    }
+
+    const paymentId = paymentQuery.docs[0].id;
+
+    // Check if review already exists
+    const existingReviewQuery = await db
+      .collection("reviews")
+      .where("sessionId", "==", sessionId)
+      .where("reviewerId", "==", auth.uid)
+      .limit(1)
+      .get();
+
+    if (!existingReviewQuery.empty) {
+      throw new HttpsError("already-exists", "You have already reviewed this session");
+    }
+
+    // Create review
+    const reviewData: Omit<ReviewData, "createdAt" | "sessionEndedAt" | "publishedAt"> = {
+      reviewerId: auth.uid,
+      chefId: sessionData.chefId,
+      sessionId,
+      attendanceId,
+      paymentId,
+      rating,
+      whatStoodOut: whatStoodOut?.trim() || undefined,
+      asDescribed: asDescribed?.trim() || undefined,
+      wouldAttendAgain: wouldAttendAgain?.trim() || undefined,
+      privateFeedback: privateFeedback?.trim() || undefined,
+      status: "published", // Auto-publish (can be moderated later)
+    };
+
+    const reviewRef = db.collection("reviews").doc();
+    const nowTimestamp = admin.firestore.Timestamp.now();
+    await reviewRef.set({
+      ...reviewData,
+      createdAt: nowTimestamp,
+      publishedAt: nowTimestamp,
+      sessionEndedAt: admin.firestore.Timestamp.fromMillis(sessionEnd),
+    });
+
+    // Update chef reputation (async, non-blocking)
+    calculateChefReputation(sessionData.chefId).catch((error) => {
+      logger.error(`Failed to update reputation for chef ${sessionData.chefId}`, error);
+    });
+
+    logger.info(`Review created: ${reviewRef.id} for session ${sessionId} by user ${auth.uid}`);
+
+    const createdReview = await reviewRef.get();
+    const createdData = createdReview.data() as ReviewData;
+    
+    return {
+      id: reviewRef.id,
+      ...reviewData,
+      createdAt: createdData.createdAt,
+      sessionEndedAt: createdData.sessionEndedAt,
+      publishedAt: createdData.publishedAt,
+    };
+  } catch (error: any) {
+    logger.error("Create review error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to create review");
+  }
+});
+
+/**
+ * Get reviews for a specific session
+ */
+export const getSessionReviews = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {sessionId} = request.data as {sessionId: string};
+
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Get published reviews for the session
+    const reviewsQuery = await db
+      .collection("reviews")
+      .where("sessionId", "==", sessionId)
+      .where("status", "==", "published")
+      .orderBy("createdAt", "desc")
+      .limit(50)
+      .get();
+
+    const reviews = reviewsQuery.docs.map((doc) => {
+      const data = doc.data() as ReviewData;
+      return {
+        id: doc.id,
+        rating: data.rating,
+        whatStoodOut: data.whatStoodOut,
+        asDescribed: data.asDescribed,
+        wouldAttendAgain: data.wouldAttendAgain,
+        // Don't include privateFeedback (only chef can see it)
+        createdAt: data.createdAt,
+        // Get reviewer info (name only, not full profile)
+        reviewerId: data.reviewerId,
+      };
+    });
+
+    // Get reviewer names
+    const reviewerIds = [...new Set(reviews.map((r) => r.reviewerId))];
+    const reviewerNames: {[key: string]: string} = {};
+
+    for (const reviewerId of reviewerIds) {
+      try {
+        const userDoc = await admin.auth().getUser(reviewerId);
+        reviewerNames[reviewerId] = userDoc.displayName || userDoc.email?.split("@")[0] || "Anonymous";
+      } catch (error) {
+        reviewerNames[reviewerId] = "Anonymous";
+      }
+    }
+
+    return reviews.map((review) => ({
+      ...review,
+      reviewerName: reviewerNames[review.reviewerId] || "Anonymous",
+    }));
+  } catch (error: any) {
+    logger.error("Get session reviews error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get reviews");
+  }
+});
+
+/**
+ * Get reviews for a chef (all their sessions)
+ */
+export const getChefReviews = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {chefId} = request.data as {chefId: string};
+
+    if (!chefId) {
+      throw new HttpsError("invalid-argument", "Chef ID is required");
+    }
+
+    // Get published reviews for the chef
+    const reviewsQuery = await db
+      .collection("reviews")
+      .where("chefId", "==", chefId)
+      .where("status", "==", "published")
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+
+    const reviews = reviewsQuery.docs.map((doc) => {
+      const data = doc.data() as ReviewData;
+      return {
+        id: doc.id,
+        sessionId: data.sessionId,
+        rating: data.rating,
+        whatStoodOut: data.whatStoodOut,
+        asDescribed: data.asDescribed,
+        wouldAttendAgain: data.wouldAttendAgain,
+        createdAt: data.createdAt,
+        reviewerId: data.reviewerId,
+      };
+    });
+
+    // Get session titles and reviewer names
+    const sessionIds = [...new Set(reviews.map((r) => r.sessionId))];
+    const reviewerIds = [...new Set(reviews.map((r) => r.reviewerId))];
+
+    const sessionTitles: {[key: string]: string} = {};
+    const reviewerNames: {[key: string]: string} = {};
+
+    for (const sessionId of sessionIds) {
+      const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+      if (sessionDoc.exists) {
+        sessionTitles[sessionId] = (sessionDoc.data() as SessionData).title;
+      }
+    }
+
+    for (const reviewerId of reviewerIds) {
+      try {
+        const userDoc = await admin.auth().getUser(reviewerId);
+        reviewerNames[reviewerId] = userDoc.displayName || userDoc.email?.split("@")[0] || "Anonymous";
+      } catch (error) {
+        reviewerNames[reviewerId] = "Anonymous";
+      }
+    }
+
+    return reviews.map((review) => ({
+      ...review,
+      sessionTitle: sessionTitles[review.sessionId] || "Session",
+      reviewerName: reviewerNames[review.reviewerId] || "Anonymous",
+    }));
+  } catch (error: any) {
+    logger.error("Get chef reviews error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get reviews");
+  }
+});
+
+/**
+ * Get private feedback for a chef (only chef can see their own private feedback)
+ */
+export const getChefPrivateFeedback = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Get reviews with private feedback for this chef
+    const reviewsQuery = await db
+      .collection("reviews")
+      .where("chefId", "==", auth.uid)
+      .where("status", "==", "published")
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+
+    const feedback = reviewsQuery.docs
+      .map((doc) => {
+        const data = doc.data() as ReviewData;
+        if (!data.privateFeedback) return null;
+        return {
+          id: doc.id,
+          sessionId: data.sessionId,
+          privateFeedback: data.privateFeedback,
+          createdAt: data.createdAt,
+          reviewerId: data.reviewerId,
+        };
+      })
+      .filter((f) => f !== null);
+
+    // Get session titles and reviewer names
+    const sessionIds = [...new Set(feedback.map((f) => f!.sessionId))];
+    const reviewerIds = [...new Set(feedback.map((f) => f!.reviewerId))];
+
+    const sessionTitles: {[key: string]: string} = {};
+    const reviewerNames: {[key: string]: string} = {};
+
+    for (const sessionId of sessionIds) {
+      const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+      if (sessionDoc.exists) {
+        sessionTitles[sessionId] = (sessionDoc.data() as SessionData).title;
+      }
+    }
+
+    for (const reviewerId of reviewerIds) {
+      try {
+        const userDoc = await admin.auth().getUser(reviewerId);
+        reviewerNames[reviewerId] = userDoc.displayName || userDoc.email?.split("@")[0] || "Anonymous";
+      } catch (error) {
+        reviewerNames[reviewerId] = "Anonymous";
+      }
+    }
+
+    return feedback.map((f) => ({
+      ...f!,
+      sessionTitle: sessionTitles[f!.sessionId] || "Session",
+      reviewerName: reviewerNames[f!.reviewerId] || "Anonymous",
+    }));
+  } catch (error: any) {
+    logger.error("Get chef private feedback error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get private feedback");
+  }
+});
+
+/**
+ * Calculate and update chef reputation
+ * Reputation is weighted by:
+ * - Recency (more recent reviews weighted higher)
+ * - Attendance size (larger sessions weighted higher)
+ */
+async function calculateChefReputation(chefId: string): Promise<void> {
+  try {
+    const reviewsQuery = await db
+      .collection("reviews")
+      .where("chefId", "==", chefId)
+      .where("status", "==", "published")
+      .get();
+
+    if (reviewsQuery.empty) {
+      // No reviews yet - set default reputation
+      const chefProfileQuery = await db
+        .collection("chefProfiles")
+        .where("userId", "==", chefId)
+        .limit(1)
+        .get();
+
+      if (!chefProfileQuery.empty) {
+        await chefProfileQuery.docs[0].ref.update({
+          reputation: {
+            averageRating: 0,
+            totalReviews: 0,
+            lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+          },
+        });
+      }
+      return;
+    }
+
+    const now = Date.now();
+    let totalWeightedRating = 0;
+    let totalWeight = 0;
+    let totalReviews = 0;
+
+    // Get session data for attendance size weighting
+    const sessionIds = [...new Set(reviewsQuery.docs.map((doc) => doc.data().sessionId))];
+    const sessionSizes: {[key: string]: number} = {};
+
+    for (const sessionId of sessionIds) {
+      const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+      if (sessionDoc.exists) {
+        // Get actual attendance count
+        const attendeesQuery = await db
+          .collection("sessionAttendees")
+          .where("sessionId", "==", sessionId)
+          .where("status", "==", "joined")
+          .get();
+        sessionSizes[sessionId] = attendeesQuery.size;
+      }
+    }
+
+    for (const reviewDoc of reviewsQuery.docs) {
+      const reviewData = reviewDoc.data() as ReviewData;
+      totalReviews++;
+
+      // Recency weight: reviews from last 30 days get full weight, older reviews decay
+      const daysSinceReview = (now - reviewData.createdAt.toMillis()) / (1000 * 60 * 60 * 24);
+      const recencyWeight = Math.max(0.5, 1 - daysSinceReview / 180); // Decay over 6 months
+
+      // Attendance size weight: larger sessions weighted more (capped at 2x)
+      const attendanceSize = sessionSizes[reviewData.sessionId] || 1;
+      const sizeWeight = Math.min(2, 1 + (attendanceSize - 1) / 10); // 1x for 1 person, up to 2x for 10+ people
+
+      const weight = recencyWeight * sizeWeight;
+      totalWeightedRating += reviewData.rating * weight;
+      totalWeight += weight;
+    }
+
+    const averageRating = totalWeight > 0 ? totalWeightedRating / totalWeight : 0;
+
+    // Update chef profile
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", chefId)
+      .limit(1)
+      .get();
+
+    if (!chefProfileQuery.empty) {
+      await chefProfileQuery.docs[0].ref.update({
+        reputation: {
+          averageRating: Math.round(averageRating * 100) / 100, // Round to 2 decimal places
+          totalReviews,
+          lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+        },
+      });
+
+      logger.info(`Updated reputation for chef ${chefId}: ${averageRating.toFixed(2)} (${totalReviews} reviews)`);
+    }
+  } catch (error: any) {
+    logger.error(`Error calculating reputation for chef ${chefId}`, error);
+    throw error;
+  }
+}

@@ -84,6 +84,18 @@ service cloud.firestore {
       allow write: if false;
     }
     
+    // Reviews
+    match /reviews/{reviewId} {
+      // Anyone can read published reviews
+      allow read: if request.auth != null && resource.data.status == "published";
+      // Chefs can read their own reviews (including private feedback)
+      allow read: if request.auth != null && resource.data.chefId == request.auth.uid;
+      // Reviewers can read their own reviews
+      allow read: if request.auth != null && resource.data.reviewerId == request.auth.uid;
+      // No client writes - only server can write reviews
+      allow write: if false;
+    }
+    
     // Temporary: Allow all access for development (remove in production)
     match /{document=**} {
       allow read, write: if request.time < timestamp.date(2026, 1, 14);
