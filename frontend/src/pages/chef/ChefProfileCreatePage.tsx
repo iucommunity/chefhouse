@@ -14,7 +14,11 @@ import {
   Sparkles,
   Save,
   Eye,
-  ArrowLeft
+  ArrowLeft,
+  Edit,
+  XCircle,
+  MapPin,
+  CheckCircle2
 } from 'lucide-react'
 import { chefProfileService, storageService } from '../../services/firebase'
 import { auth } from '../../config/firebase'
@@ -105,6 +109,7 @@ export default function ChefProfileCreatePage() {
   const [coverFile, setCoverFile] = useState<File | null>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
   const [coverPreview, setCoverPreview] = useState<string | null>(null)
+  const [isEditMode, setIsEditMode] = useState(false)
 
   // Get current user
   useEffect(() => {
@@ -227,6 +232,7 @@ export default function ChefProfileCreatePage() {
     onSuccess: () => {
       toast.success('Profile saved successfully')
       profileQuery.refetch()
+      setIsEditMode(false)
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to save profile')
@@ -241,7 +247,8 @@ export default function ChefProfileCreatePage() {
       toast.success('Profile published! You can now create experiences.')
       // Refetch profile to update status
       profileQuery.refetch()
-      // Don't navigate - let chef continue editing if needed
+      setIsEditMode(false)
+      // Don't navigate - stay on page to show public view
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to publish profile')
@@ -407,10 +414,238 @@ export default function ChefProfileCreatePage() {
 
   const profileStatus = profileQuery.data?.status || 'draft'
   const isPublished = profileStatus === 'published'
+  const profileData = profileQuery.data
+  const showPublicView = isPublished && profileData && !isEditMode
   
   // Separate loading states for independent button behavior
   const [isSaving, setIsSaving] = useState(false)
   const [isPublishing, setIsPublishing] = useState(false)
+
+  // Public Profile View
+  if (showPublicView) {
+    return (
+      <div className="min-h-screen bg-gray-50">
+        <div className="container-custom py-8 max-w-5xl">
+          {/* Header */}
+          <div className="mb-6">
+            <Button
+              variant="ghost"
+              onClick={() => navigate(-1)}
+              className="mb-4"
+            >
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Back
+            </Button>
+            <div className="flex items-center justify-between">
+              <h1 className="text-3xl font-bold text-gray-900">My Profile</h1>
+              <Button
+                onClick={() => setIsEditMode(true)}
+                variant="secondary"
+              >
+                <Edit className="w-4 h-4 mr-2" />
+                Edit Profile
+              </Button>
+            </div>
+          </div>
+
+          {/* Public Profile Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white rounded-xl shadow-md overflow-hidden"
+          >
+            {/* Cover Image */}
+            {profileData.coverImageUrl && (
+              <div className="h-64 w-full">
+                <img
+                  src={profileData.coverImageUrl}
+                  alt="Cover"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+
+            <div className="p-8">
+              {/* Avatar and Name */}
+              <div className="flex items-start gap-6 mb-8 -mt-16">
+                {profileData.avatarUrl ? (
+                  <img
+                    src={profileData.avatarUrl}
+                    alt={profileData.fullName}
+                    className="w-32 h-32 rounded-full object-cover border-4 border-white shadow-lg"
+                  />
+                ) : (
+                  <div className="w-32 h-32 rounded-full bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center border-4 border-white shadow-lg">
+                    <ChefHat className="w-16 h-16 text-white" />
+                  </div>
+                )}
+                <div className="flex-1 pt-20">
+                  <h2 className="text-3xl font-bold text-gray-900 mb-2">
+                    {profileData.fullName}
+                  </h2>
+                  {profileData.chefTitle && (
+                    <p className="text-xl text-primary-600 font-medium mb-4">
+                      {profileData.chefTitle}
+                    </p>
+                  )}
+                  {profileData.primaryLocation && (
+                    <div className="flex items-center gap-2 text-gray-600 mb-4">
+                      <MapPin className="w-4 h-4" />
+                      <span>{profileData.primaryLocation.city}{profileData.primaryLocation.country ? `, ${profileData.primaryLocation.country}` : ''}</span>
+                    </div>
+                  )}
+                  {profileData.introStatement && (
+                    <p className="text-gray-700 whitespace-pre-wrap break-words mb-6">
+                      {profileData.introStatement}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Cuisine Focus */}
+              {profileData.cuisineFocus && profileData.cuisineFocus.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="text-lg font-semibold text-gray-900 mb-3">Cuisine Focus</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {profileData.cuisineFocus.map((cuisine: string) => (
+                      <span
+                        key={cuisine}
+                        className="px-3 py-1 bg-primary-100 text-primary-700 rounded-full text-sm font-medium"
+                      >
+                        {cuisine}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Signature Techniques */}
+              {profileData.signatureTechniques && profileData.signatureTechniques.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="text-lg font-semibold text-gray-900 mb-3">Signature Techniques</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {profileData.signatureTechniques.map((technique: string) => (
+                      <span
+                        key={technique}
+                        className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm font-medium"
+                      >
+                        {technique}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Philosophy */}
+              {(profileData.cookingValues || profileData.ingredientPhilosophy || profileData.sustainabilityStance) && (
+                <div className="mb-6 pt-6 border-t border-gray-200">
+                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Philosophy</h3>
+                  <div className="space-y-4">
+                    {profileData.cookingValues && (
+                      <div>
+                        <h4 className="font-medium text-gray-900 mb-1">Cooking Values</h4>
+                        <p className="text-gray-700 whitespace-pre-wrap break-words">{profileData.cookingValues}</p>
+                      </div>
+                    )}
+                    {profileData.ingredientPhilosophy && (
+                      <div>
+                        <h4 className="font-medium text-gray-900 mb-1">Ingredient Philosophy</h4>
+                        <p className="text-gray-700 whitespace-pre-wrap break-words">{profileData.ingredientPhilosophy}</p>
+                      </div>
+                    )}
+                    {profileData.sustainabilityStance && (
+                      <div>
+                        <h4 className="font-medium text-gray-900 mb-1">Sustainability</h4>
+                        <p className="text-gray-700 whitespace-pre-wrap break-words">{profileData.sustainabilityStance}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Credibility */}
+              {(profileData.pastRestaurants?.length > 0 || profileData.certifications?.length > 0 || profileData.awards?.length > 0) && (
+                <div className="pt-6 border-t border-gray-200">
+                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Credibility</h3>
+                  {profileData.pastRestaurants && profileData.pastRestaurants.length > 0 && (
+                    <div className="mb-4">
+                      <h4 className="font-medium text-gray-900 mb-2">Past Restaurants</h4>
+                      <ul className="list-disc list-inside text-gray-700 space-y-1">
+                        {profileData.pastRestaurants.map((restaurant: string, idx: number) => (
+                          <li key={idx}>{restaurant}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {profileData.certifications && profileData.certifications.length > 0 && (
+                    <div className="mb-4">
+                      <h4 className="font-medium text-gray-900 mb-2">Certifications</h4>
+                      <div className="flex flex-wrap gap-2">
+                        {profileData.certifications.map((cert: string, idx: number) => (
+                          <span key={idx} className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm">
+                            {cert}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {profileData.awards && profileData.awards.length > 0 && (
+                    <div>
+                      <h4 className="font-medium text-gray-900 mb-2">Awards</h4>
+                      <div className="flex flex-wrap gap-2">
+                        {profileData.awards.map((award: string, idx: number) => (
+                          <span key={idx} className="px-3 py-1 bg-yellow-100 text-yellow-700 rounded-full text-sm flex items-center gap-1">
+                            <Award className="w-3 h-3" />
+                            {award}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    )
+  }
+
+  // Incomplete Profile - Show Complete Button
+  if (profileData && !isPublished) {
+    return (
+      <div className="min-h-screen bg-gray-50 py-8 px-4">
+        <div className="max-w-3xl mx-auto">
+          <div className="mb-8">
+            <Button
+              variant="ghost"
+              onClick={() => navigate(-1)}
+              className="mb-4"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+            <div className="bg-white rounded-xl shadow-md p-12 text-center">
+              <div className="w-20 h-20 bg-primary-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                <ChefHat className="w-10 h-10 text-primary-600" />
+              </div>
+              <h1 className="text-3xl font-bold text-gray-900 mb-4">Complete Your Profile</h1>
+              <p className="text-gray-600 mb-8 max-w-md mx-auto">
+                Finish setting up your professional profile to start creating sessions and connect with food lovers.
+              </p>
+              <Button
+                onClick={() => setIsEditMode(true)}
+                variant="primary"
+                size="lg"
+              >
+                Complete Profile
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -421,11 +656,17 @@ export default function ChefProfileCreatePage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => navigate(-1)}
+              onClick={() => {
+                if (isEditMode) {
+                  setIsEditMode(false)
+                } else {
+                  navigate(-1)
+                }
+              }}
               className="flex items-center gap-2"
             >
               <ArrowLeft className="h-4 w-4" />
-              Back
+              {isEditMode ? 'Cancel Edit' : 'Back'}
             </Button>
           </div>
           <div className="flex items-center justify-between">
@@ -442,12 +683,24 @@ export default function ChefProfileCreatePage() {
                 </p>
               </div>
             </div>
-            {isPublished && (
-              <div className="flex items-center gap-2 px-3 py-1.5 bg-green-50 text-green-700 rounded-full text-sm font-medium">
-                <Eye className="h-4 w-4" />
-                Published
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              {isPublished && (
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-green-50 text-green-700 rounded-full text-sm font-medium">
+                  <Eye className="h-4 w-4" />
+                  Published
+                </div>
+              )}
+              {isEditMode && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setIsEditMode(false)}
+                  className="text-gray-600"
+                >
+                  <XCircle className="w-4 h-4 mr-2" />
+                  Close
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </div>

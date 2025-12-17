@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { ArrowLeft, User, MapPin, Utensils, Heart, Sparkles, Check, Upload, X } from 'lucide-react'
+import { ArrowLeft, User, MapPin, Utensils, Heart, Sparkles, Check, Upload, X, Edit, XCircle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { fanProfileService, storageService } from '../services/firebase'
 import { auth } from '../config/firebase'
@@ -36,6 +36,7 @@ interface FanProfileData {
 export default function FanProfileSetupPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const [isEditMode, setIsEditMode] = useState(false)
 
   // Get current user
   const { data: currentUser } = useQuery({
@@ -167,7 +168,11 @@ export default function FanProfileSetupPage() {
       await queryClient.refetchQueries({ queryKey: ['fanProfileCheck'] })
       await queryClient.refetchQueries({ queryKey: ['currentUserProfile', userId] })
       await queryClient.refetchQueries({ queryKey: ['fanProfile', userId] })
-      navigate('/discover')
+      setIsEditMode(false)
+      // Only navigate if it's a new profile, otherwise stay on page to show public view
+      if (!profileCheck?.exists) {
+        navigate('/')
+      }
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to save profile')
@@ -218,8 +223,192 @@ export default function FanProfileSetupPage() {
     )
   }
 
-  const isEditing = profileCheck?.exists
+  const profileExists = profileCheck?.exists
+  const profileCompleted = profileCheck?.complete
+  const showPublicView = profileExists && profileCompleted && !isEditMode
 
+  // Public Profile View
+  if (showPublicView && existingProfile) {
+    return (
+      <div className="min-h-screen bg-gray-50 py-8 px-4">
+        <div className="max-w-4xl mx-auto">
+          {/* Header */}
+          <div className="mb-6">
+            <Button
+              variant="ghost"
+              onClick={() => navigate(-1)}
+              className="mb-4"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+            <div className="flex items-center justify-between">
+              <h1 className="text-3xl font-bold text-gray-900">My Profile</h1>
+              <Button
+                onClick={() => setIsEditMode(true)}
+                variant="secondary"
+              >
+                <Edit className="w-4 h-4 mr-2" />
+                Edit Profile
+              </Button>
+            </div>
+          </div>
+
+          {/* Public Profile Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white rounded-xl shadow-md p-8"
+          >
+            {/* Avatar and Name */}
+            <div className="flex items-start gap-6 mb-8">
+              {existingProfile.photoURL ? (
+                <img
+                  src={existingProfile.photoURL}
+                  alt={existingProfile.displayName}
+                  className="w-24 h-24 rounded-full object-cover border-4 border-orange-100"
+                />
+              ) : (
+                <div className="w-24 h-24 rounded-full bg-gradient-to-br from-orange-400 to-pink-500 flex items-center justify-center border-4 border-orange-100">
+                  <User className="w-12 h-12 text-white" />
+                </div>
+              )}
+              <div className="flex-1">
+                <h2 className="text-2xl font-bold text-gray-900 mb-2">
+                  {existingProfile.displayName}
+                </h2>
+                {existingProfile.location?.city && (
+                  <div className="flex items-center gap-2 text-gray-600 mb-4">
+                    <MapPin className="w-4 h-4" />
+                    <span>{existingProfile.location.city}{existingProfile.location.country ? `, ${existingProfile.location.country}` : ''}</span>
+                  </div>
+                )}
+                {existingProfile.bio && (
+                  <p className="text-gray-700 whitespace-pre-wrap break-words">
+                    {existingProfile.bio}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Cuisine Interests */}
+            {existingProfile.cuisineInterests && existingProfile.cuisineInterests.length > 0 && (
+              <div className="mb-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <Utensils className="w-5 h-5 text-orange-600" />
+                  <h3 className="text-lg font-semibold text-gray-900">Cuisine Interests</h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {existingProfile.cuisineInterests.map((cuisine: string) => (
+                    <span
+                      key={cuisine}
+                      className="px-3 py-1 bg-orange-100 text-orange-700 rounded-full text-sm font-medium"
+                    >
+                      {cuisine}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Dietary Preferences */}
+            {existingProfile.dietaryPreferences && existingProfile.dietaryPreferences.length > 0 && (
+              <div className="mb-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <Heart className="w-5 h-5 text-green-600" />
+                  <h3 className="text-lg font-semibold text-gray-900">Dietary Preferences</h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {existingProfile.dietaryPreferences.map((dietary: string) => (
+                    <span
+                      key={dietary}
+                      className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-medium"
+                    >
+                      {dietary}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Experience Types */}
+            {existingProfile.experienceTypeInterests && existingProfile.experienceTypeInterests.length > 0 && (
+              <div className="mb-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <Sparkles className="w-5 h-5 text-purple-600" />
+                  <h3 className="text-lg font-semibold text-gray-900">Experience Types</h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {existingProfile.experienceTypeInterests.map((type: string) => (
+                    <span
+                      key={type}
+                      className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm font-medium"
+                    >
+                      {type}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Stats */}
+            <div className="mt-8 pt-6 border-t border-gray-200 grid grid-cols-3 gap-4">
+              <div className="text-center">
+                <div className="text-2xl font-bold text-gray-900">{existingProfile.sessionsAttended || 0}</div>
+                <div className="text-sm text-gray-600">Sessions Attended</div>
+              </div>
+              <div className="text-center">
+                <div className="text-2xl font-bold text-gray-900">{existingProfile.upcomingSessions || 0}</div>
+                <div className="text-sm text-gray-600">Upcoming</div>
+              </div>
+              <div className="text-center">
+                <div className="text-2xl font-bold text-gray-900">{existingProfile.reviewsWritten || 0}</div>
+                <div className="text-sm text-gray-600">Reviews</div>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    )
+  }
+
+  // Incomplete Profile - Show Complete Button
+  if (profileExists && !profileCompleted) {
+    return (
+      <div className="min-h-screen bg-gray-50 py-8 px-4">
+        <div className="max-w-3xl mx-auto">
+          <div className="mb-8">
+            <Button
+              variant="ghost"
+              onClick={() => navigate(-1)}
+              className="mb-4"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+            <div className="bg-white rounded-xl shadow-md p-12 text-center">
+              <div className="w-20 h-20 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                <User className="w-10 h-10 text-orange-600" />
+              </div>
+              <h1 className="text-3xl font-bold text-gray-900 mb-4">Complete Your Profile</h1>
+              <p className="text-gray-600 mb-8 max-w-md mx-auto">
+                Finish setting up your profile to get personalized session recommendations and help chefs understand your preferences.
+              </p>
+              <Button
+                onClick={() => setIsEditMode(true)}
+                variant="primary"
+                size="lg"
+              >
+                Complete Profile
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Edit Mode or New Profile
   return (
     <div className="min-h-screen bg-gray-50 py-8 px-4">
       <div className="max-w-3xl mx-auto">
@@ -227,20 +416,40 @@ export default function FanProfileSetupPage() {
         <div className="mb-8">
           <Button
             variant="ghost"
-            onClick={() => navigate(-1)}
+            onClick={() => {
+              if (isEditMode) {
+                setIsEditMode(false)
+              } else {
+                navigate(-1)
+              }
+            }}
             className="mb-4"
           >
             <ArrowLeft className="w-4 h-4 mr-2" />
-            Back
+            {isEditMode ? 'Cancel Edit' : 'Back'}
           </Button>
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            {isEditing ? 'Edit Your Profile' : 'Complete Your Profile'}
-          </h1>
-          <p className="text-gray-600">
-            {isEditing 
-              ? 'Update your preferences to get better session recommendations'
-              : 'Tell us about yourself to personalize your ChefHouse experience'}
-          </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-900 mb-2">
+                {profileExists ? 'Edit Your Profile' : 'Complete Your Profile'}
+              </h1>
+              <p className="text-gray-600">
+                {profileExists 
+                  ? 'Update your preferences to get better session recommendations'
+                  : 'Tell us about yourself to personalize your ChefHouse experience'}
+              </p>
+            </div>
+            {isEditMode && (
+              <Button
+                variant="ghost"
+                onClick={() => setIsEditMode(false)}
+                className="text-gray-600"
+              >
+                <XCircle className="w-4 h-4 mr-2" />
+                Close
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Form */}
@@ -483,7 +692,7 @@ export default function FanProfileSetupPage() {
         {!isEditing && (
           <div className="text-center mt-4">
             <button
-              onClick={() => navigate('/discover')}
+              onClick={() => navigate('/')}
               className="text-sm text-gray-600 hover:text-gray-900"
             >
               Skip for now
