@@ -497,6 +497,63 @@ export const stripeConnectService = {
   },
 }
 
+// Fan Profile Service
+export const fanProfileService = {
+  // Create fan profile
+  createProfile: async (profileData: {
+    displayName: string
+    location?: { city: string; country?: string }
+    cuisineInterests?: string[]
+    dietaryPreferences?: string[]
+    experienceTypeInterests?: string[]
+    bio?: string
+    photoURL?: string
+  }) => {
+    const createProfileFn = httpsCallable(functions, 'createFanProfile')
+    const result = await createProfileFn(profileData)
+    return result.data as { message: string; profileId: string }
+  },
+
+  // Update fan profile
+  updateProfile: async (profileData: {
+    displayName?: string
+    location?: { city: string; country?: string }
+    cuisineInterests?: string[]
+    dietaryPreferences?: string[]
+    experienceTypeInterests?: string[]
+    bio?: string
+    photoURL?: string
+  }) => {
+    const updateProfileFn = httpsCallable(functions, 'updateFanProfile')
+    const result = await updateProfileFn(profileData)
+    return result.data as { message: string; profileCompleted: boolean }
+  },
+
+  // Get fan profile
+  getProfile: async (fanId: string) => {
+    const getProfileFn = httpsCallable(functions, 'getFanProfile')
+    const result = await getProfileFn({ fanId })
+    return result.data as any
+  },
+
+  // Check if fan profile is complete
+  checkComplete: async () => {
+    const checkCompleteFn = httpsCallable(functions, 'checkFanProfileComplete')
+    const result = await checkCompleteFn({})
+    return result.data as {
+      exists: boolean
+      complete: boolean
+      reason?: string
+      fields?: {
+        displayName: boolean
+        location: boolean
+        cuisineInterests: boolean
+        experienceTypeInterests: boolean
+      }
+    }
+  },
+}
+
 export default {
   auth: authService,
   firestore: firestoreService,
@@ -506,5 +563,6 @@ export default {
   payment: paymentService,
   review: reviewService,
   stripeConnect: stripeConnectService,
+  fanProfile: fanProfileService,
 }
 

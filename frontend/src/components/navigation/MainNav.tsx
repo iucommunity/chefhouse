@@ -108,22 +108,23 @@ export default function MainNav() {
             {currentUser ? (
               <ProfileDropdown />
             ) : (
-              <Link
-                to="/profile"
-                className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors"
-              >
-                <User className="h-5 w-5 text-gray-700" />
-              </Link>
+              <>
+                <Link
+                  to="/profile"
+                  className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors"
+                >
+                  <User className="h-5 w-5 text-gray-700" />
+                </Link>
+                {/* CTA Button - Only show when not logged in */}
+                <Button
+                  onClick={() => navigate('/auth/role')}
+                  size="sm"
+                  className="ml-2"
+                >
+                  Join
+                </Button>
+              </>
             )}
-
-            {/* CTA Button */}
-            <Button
-              onClick={() => navigate('/auth/role')}
-              size="sm"
-              className="ml-2"
-            >
-              Join
-            </Button>
           </div>
 
           {/* Mobile Menu Button */}

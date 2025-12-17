@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { auth } from '../../config/firebase'
-import { firestoreService, chefProfileService } from '../../services/firebase'
+import { firestoreService, chefProfileService, fanProfileService } from '../../services/firebase'
 import { signOut } from 'firebase/auth'
 
 interface ProfileDropdownProps {
@@ -63,11 +63,40 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
     enabled: !!userId && role === 'chef',
   })
 
-  // Get user name and avatar
-  const userName = chefProfile?.fullName || (currentUser as any)?.displayName || (currentUser as any)?.email?.split('@')[0] || 'User'
+  // Get fan profile for name and avatar if fan
+  const { data: fanProfile } = useQuery({
+    queryKey: ['fanProfile', userId],
+    queryFn: async () => {
+      if (!userId || role !== 'fan') return null
+      try {
+        // Backend will use auth.uid if fanId matches current user
+        return await fanProfileService.getProfile(userId)
+      } catch (error) {
+        // Profile might not exist yet, that's okay
+        console.log('Fan profile not found, user can create one later')
+        return null
+      }
+    },
+    enabled: !!userId && role === 'fan',
+  })
+
+  // Get user name and avatar based on role
+  const userName = 
+    chefProfile?.fullName || 
+    fanProfile?.displayName || 
+    (currentUser as any)?.displayName || 
+    (currentUser as any)?.email?.split('@')[0] || 
+    'User'
   const userEmail = (currentUser as any)?.email || ''
-  const userAvatar = chefProfile?.avatarUrl || (currentUser as any)?.photoURL || null
-  const displayName = chefProfile?.fullName || userEmail
+  const userAvatar = 
+    chefProfile?.avatarUrl || 
+    fanProfile?.photoURL || 
+    (currentUser as any)?.photoURL || 
+    null
+  const displayName = 
+    chefProfile?.fullName || 
+    fanProfile?.displayName || 
+    userEmail
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -101,7 +130,11 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
       label: 'Settings',
       icon: Settings,
       onClick: () => {
-        navigate('/chef/profile/create')
+        if (role === 'chef') {
+          navigate('/chef/profile/create')
+        } else {
+          navigate('/fan/profile/setup')
+        }
         setIsOpen(false)
         onClose?.()
       },

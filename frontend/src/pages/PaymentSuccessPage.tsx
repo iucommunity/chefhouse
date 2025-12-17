@@ -2,23 +2,55 @@ import { useEffect, useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { CheckCircle2, ArrowRight } from 'lucide-react'
-import { paymentService } from '../services/firebase'
+import { paymentService, fanProfileService } from '../services/firebase'
 import Button from '../components/ui/Button'
 import { useQuery } from '@tanstack/react-query'
+import FanProfilePromptModal from '../components/modals/FanProfilePromptModal'
 
 export default function PaymentSuccessPage() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const sessionId = searchParams.get('session_id')
   const [paymentVerified, setPaymentVerified] = useState(false)
+  const [showProfilePrompt, setShowProfilePrompt] = useState(false)
 
-  // Verify payment (webhook should have already processed it)
+  // Check fan profile completion
+  const { data: profileCheck } = useQuery({
+    queryKey: ['fanProfileCheck'],
+    queryFn: async () => {
+      try {
+        return await fanProfileService.checkComplete()
+      } catch {
+        return null
+      }
+    },
+  })
+
+  // Check user's payment count to determine if this is first payment
+  const { data: payments } = useQuery({
+    queryKey: ['userPayments'],
+    queryFn: async () => {
+      try {
+        return await paymentService.getUserPayments('payer')
+      } catch {
+        return []
+      }
+    },
+  })
+
+  // Verify payment and check if we should show profile prompt
   useEffect(() => {
     if (sessionId) {
       // Payment is verified by webhook, just show success
       setPaymentVerified(true)
+      
+      // Show profile prompt if profile is not complete and this is first or second payment
+      if (profileCheck && !profileCheck.complete && payments && payments.length <= 2) {
+        // Delay prompt slightly for better UX
+        setTimeout(() => setShowProfilePrompt(true), 2000)
+      }
     }
-  }, [sessionId])
+  }, [sessionId, profileCheck, payments])
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
@@ -67,6 +99,13 @@ export default function PaymentSuccessPage() {
           </div>
         )}
       </motion.div>
+
+      {/* Fan Profile Prompt Modal */}
+      <FanProfilePromptModal
+        isOpen={showProfilePrompt}
+        onClose={() => setShowProfilePrompt(false)}
+        trigger="first_payment"
+      />
     </div>
   )
 }

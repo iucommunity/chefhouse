@@ -144,6 +144,35 @@ interface ChefProfileData {
   stripeConnectPayoutsEnabled?: boolean;
 }
 
+interface FanProfileData {
+  userId: string;
+  // Identity
+  displayName: string;
+  photoURL?: string;
+  location?: {
+    city: string;
+    country?: string;
+  };
+  joinedDate: admin.firestore.Timestamp;
+  // Food Preferences
+  cuisineInterests: string[]; // e.g., ["Italian", "Japanese", "Mexican"]
+  dietaryPreferences: string[]; // e.g., ["Vegetarian", "Gluten-Free", "Halal"]
+  experienceTypeInterests: string[]; // e.g., ["Tasting", "Learning", "Social"]
+  // Participation Context (Platform-managed)
+  sessionsAttended: number;
+  upcomingSessions: number;
+  reviewsWritten: number;
+  // Trust Signals (visible to chefs)
+  attendanceCount: number; // Number of sessions actually attended (not just joined)
+  reviewCompletionRate: number; // Percentage of attended sessions reviewed (0-100)
+  // Optional Bio
+  bio?: string; // Max 200 characters
+  // Metadata
+  profileCompleted: boolean; // Has user filled out all recommended fields
+  createdAt: admin.firestore.Timestamp;
+  updatedAt: admin.firestore.Timestamp;
+}
+
 // Register user (creates Firebase Auth user + Firestore user doc)
 export const register = onCall(async (request) => {
   try {
@@ -713,6 +742,256 @@ export const checkChefProfileComplete = onCall(async (request) => {
     };
   } catch (error: any) {
     logger.error("Check profile complete error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to check profile");
+  }
+});
+
+// ============================================================================
+// FAN PROFILE FUNCTIONS
+// ============================================================================
+
+/**
+ * Create fan profile (called automatically after registration or manually)
+ */
+export const createFanProfile = onCall(async (request) => {
+  try {
+    const userId = request.auth?.uid;
+    const {displayName, location, cuisineInterests, dietaryPreferences, experienceTypeInterests, bio, photoURL} = request.data;
+
+    if (!userId) {
+      throw new HttpsError("unauthenticated", "Authentication required");
+    }
+
+    // Verify user is a fan
+    const userDoc = await db.collection("users").doc(userId).get();
+    const userData = userDoc.data() as UserData;
+
+    if (!userData || userData.role !== "fan") {
+      throw new HttpsError("permission-denied", "Only fans can create fan profiles");
+    }
+
+    // Check if profile already exists
+    const profileRef = db.collection("fanProfiles").doc(userId);
+    const existingProfile = await profileRef.get();
+
+    if (existingProfile.exists) {
+      throw new HttpsError("already-exists", "Fan profile already exists");
+    }
+
+    // Create new fan profile (only include bio if it has a value)
+    const newProfile: any = {
+      userId,
+      displayName: displayName || userData.email.split("@")[0],
+      photoURL: photoURL || null,
+      location: location || null,
+      cuisineInterests: cuisineInterests || [],
+      dietaryPreferences: dietaryPreferences || [],
+      experienceTypeInterests: experienceTypeInterests || [],
+      sessionsAttended: 0,
+      upcomingSessions: 0,
+      reviewsWritten: 0,
+      attendanceCount: 0,
+      reviewCompletionRate: 0,
+      profileCompleted: false,
+    };
+
+    // Only add bio if it's not empty
+    if (bio && bio.trim()) {
+      newProfile.bio = bio.substring(0, 200);
+    }
+
+    await profileRef.set({
+      ...newProfile,
+      joinedDate: admin.firestore.Timestamp.now(),
+      createdAt: admin.firestore.Timestamp.now(),
+      updatedAt: admin.firestore.Timestamp.now(),
+    });
+
+    logger.info(`Fan profile created: ${userId}`);
+
+    return {
+      message: "Fan profile created successfully",
+      profileId: userId,
+    };
+  } catch (error: any) {
+    logger.error("Create fan profile error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to create fan profile");
+  }
+});
+
+/**
+ * Update fan profile
+ */
+export const updateFanProfile = onCall(async (request) => {
+  try {
+    const userId = request.auth?.uid;
+    const profileData = request.data;
+
+    if (!userId) {
+      throw new HttpsError("unauthenticated", "Authentication required");
+    }
+
+    // Verify user is a fan
+    const userDoc = await db.collection("users").doc(userId).get();
+    const userData = userDoc.data() as UserData;
+
+    if (!userData || userData.role !== "fan") {
+      throw new HttpsError("permission-denied", "Only fans can update fan profiles");
+    }
+
+    // Get existing profile
+    const profileRef = db.collection("fanProfiles").doc(userId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      throw new HttpsError("not-found", "Fan profile not found");
+    }
+
+    // Prepare update data (only allow updating specific fields)
+    const updateData: Partial<FanProfileData> = {
+      updatedAt: admin.firestore.Timestamp.now(),
+    };
+
+    // Identity
+    if (profileData.displayName !== undefined) updateData.displayName = profileData.displayName;
+    if (profileData.photoURL !== undefined) updateData.photoURL = profileData.photoURL || null;
+    if (profileData.location !== undefined) updateData.location = profileData.location || null;
+
+    // Food Preferences
+    if (profileData.cuisineInterests !== undefined) updateData.cuisineInterests = profileData.cuisineInterests || [];
+    if (profileData.dietaryPreferences !== undefined) updateData.dietaryPreferences = profileData.dietaryPreferences || [];
+    if (profileData.experienceTypeInterests !== undefined) updateData.experienceTypeInterests = profileData.experienceTypeInterests || [];
+
+    // Bio (max 200 chars) - only include if it has a value, delete if empty
+    if (profileData.bio !== undefined) {
+      if (profileData.bio && profileData.bio.trim()) {
+        updateData.bio = profileData.bio.substring(0, 200);
+      } else {
+        // Delete the bio field if it's empty
+        (updateData as any).bio = admin.firestore.FieldValue.delete();
+      }
+    }
+
+    // Check if profile is now complete
+    const existingData = profileDoc.data() as FanProfileData;
+    const updatedData = { ...existingData, ...updateData };
+    const isComplete = !!(
+      updatedData.displayName &&
+      updatedData.location?.city &&
+      updatedData.cuisineInterests?.length > 0 &&
+      updatedData.experienceTypeInterests?.length > 0
+    );
+    updateData.profileCompleted = isComplete;
+
+    await profileRef.update(updateData);
+
+    logger.info(`Fan profile updated: ${userId}`);
+
+    return {
+      message: "Profile updated successfully",
+      profileCompleted: isComplete,
+    };
+  } catch (error: any) {
+    logger.error("Update fan profile error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to update profile");
+  }
+});
+
+/**
+ * Get fan profile
+ */
+export const getFanProfile = onCall(async (request) => {
+  try {
+    const {fanId} = request.data;
+    const callerId = request.auth?.uid;
+
+    if (!fanId) {
+      throw new HttpsError("invalid-argument", "Fan ID is required");
+    }
+
+    const profileRef = db.collection("fanProfiles").doc(fanId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      throw new HttpsError("not-found", "Fan profile not found");
+    }
+
+    const profileData = profileDoc.data() as FanProfileData;
+
+    // If viewing own profile, return all data
+    if (callerId === fanId) {
+      return {
+        ...profileData,
+        id: profileDoc.id,
+      };
+    }
+
+    // For others (chefs viewing attendees), return limited data
+    return {
+      id: profileDoc.id,
+      userId: profileData.userId,
+      displayName: profileData.displayName,
+      photoURL: profileData.photoURL,
+      location: profileData.location,
+      cuisineInterests: profileData.cuisineInterests,
+      dietaryPreferences: profileData.dietaryPreferences,
+      experienceTypeInterests: profileData.experienceTypeInterests,
+      bio: profileData.bio,
+      // Trust signals
+      attendanceCount: profileData.attendanceCount,
+      reviewCompletionRate: profileData.reviewCompletionRate,
+      joinedDate: profileData.joinedDate,
+    };
+  } catch (error: any) {
+    logger.error("Get fan profile error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get fan profile");
+  }
+});
+
+/**
+ * Check if fan profile exists and is complete
+ */
+export const checkFanProfileComplete = onCall(async (request) => {
+  try {
+    const userId = request.auth?.uid;
+
+    if (!userId) {
+      throw new HttpsError("unauthenticated", "Authentication required");
+    }
+
+    const profileRef = db.collection("fanProfiles").doc(userId);
+    const profileDoc = await profileRef.get();
+
+    if (!profileDoc.exists) {
+      return {exists: false, complete: false, reason: "Profile not found"};
+    }
+
+    const profileData = profileDoc.data() as FanProfileData;
+
+    return {
+      exists: true,
+      complete: profileData.profileCompleted,
+      fields: {
+        displayName: !!profileData.displayName,
+        location: !!profileData.location?.city,
+        cuisineInterests: profileData.cuisineInterests?.length > 0,
+        experienceTypeInterests: profileData.experienceTypeInterests?.length > 0,
+      },
+    };
+  } catch (error: any) {
+    logger.error("Check fan profile complete error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
@@ -2079,6 +2358,21 @@ export const joinSession = onCall(async (request) => {
       joinedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    // Update fan profile upcomingSessions count
+    try {
+      const fanProfileRef = db.collection("fanProfiles").doc(auth.uid);
+      const fanProfile = await fanProfileRef.get();
+      if (fanProfile.exists) {
+        await fanProfileRef.update({
+          upcomingSessions: admin.firestore.FieldValue.increment(1),
+          updatedAt: admin.firestore.Timestamp.now(),
+        });
+      }
+    } catch (error) {
+      logger.warn(`Failed to update fan profile for user ${auth.uid}`, error);
+      // Don't fail the join if profile update fails
+    }
+
     logger.info(`User ${auth.uid} joined session ${sessionId}`);
     return {
       success: true, 
@@ -2130,6 +2424,21 @@ export const cancelJoin = onCall(async (request) => {
       status: "canceled",
       canceledAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+
+    // Update fan profile upcomingSessions count (decrement)
+    try {
+      const fanProfileRef = db.collection("fanProfiles").doc(auth.uid);
+      const fanProfile = await fanProfileRef.get();
+      if (fanProfile.exists) {
+        await fanProfileRef.update({
+          upcomingSessions: admin.firestore.FieldValue.increment(-1),
+          updatedAt: admin.firestore.Timestamp.now(),
+        });
+      }
+    } catch (error) {
+      logger.warn(`Failed to update fan profile for user ${auth.uid}`, error);
+      // Don't fail the cancel if profile update fails
+    }
 
     logger.info(`User ${auth.uid} canceled join for session ${sessionId}`);
     return {success: true, message: "Successfully canceled join"};
@@ -3584,6 +3893,27 @@ export const createReview = onCall(async (request) => {
     calculateChefReputation(sessionData.chefId).catch((error) => {
       logger.error(`Failed to update reputation for chef ${sessionData.chefId}`, error);
     });
+
+    // Update fan profile stats
+    try {
+      const fanProfileRef = db.collection("fanProfiles").doc(auth.uid);
+      const fanProfile = await fanProfileRef.get();
+      if (fanProfile.exists) {
+        const currentData = fanProfile.data() as FanProfileData;
+        const totalReviews = currentData.reviewsWritten + 1;
+        const totalAttended = currentData.attendanceCount || currentData.sessionsAttended;
+        const reviewCompletionRate = totalAttended > 0 ? Math.round((totalReviews / totalAttended) * 100) : 0;
+        
+        await fanProfileRef.update({
+          reviewsWritten: admin.firestore.FieldValue.increment(1),
+          reviewCompletionRate,
+          updatedAt: admin.firestore.Timestamp.now(),
+        });
+      }
+    } catch (error) {
+      logger.warn(`Failed to update fan profile for user ${auth.uid}`, error);
+      // Don't fail the review if profile update fails
+    }
 
     logger.info(`Review created: ${reviewRef.id} for session ${sessionId} by user ${auth.uid}`);
 

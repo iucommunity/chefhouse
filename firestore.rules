@@ -21,7 +21,10 @@ service cloud.firestore {
     
     // Fan Profiles
     match /fanProfiles/{profileId} {
+      // Owners can always read their own profile
+      // Others can read limited data (enforced by backend)
       allow read: if request.auth != null;
+      // Only owners can write their own profile
       allow write: if request.auth != null && request.auth.uid == profileId;
     }
     
