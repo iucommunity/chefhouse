@@ -139,72 +139,27 @@ export default function ProfilePage() {
 
             {sessions && sessions.length > 0 ? (
               <>
-                {/* Completed Sessions */}
-                {sessions.filter((s: any) => s.status === "completed").length > 0 && (
-                  <div className="mb-8">
-                    <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4 flex items-center gap-2">
-                      <CheckCircle2 className="h-5 w-5 text-primary-500" />
-                      Completed Sessions
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {sessions
-                        .filter((s: any) => s.status === "completed")
-                        .map((session: any) => {
-                          const startDate = session.startDate?.toDate 
-                            ? session.startDate.toDate() 
-                            : (session.startDate?.seconds 
-                              ? new Date(session.startDate.seconds * 1000) 
-                              : null)
-                          
-                          return (
-                            <motion.div
-                              key={session.id}
-                              whileHover={{ scale: 1.02 }}
-                              className="border border-primary-200 rounded-lg p-6 hover:shadow-md transition-shadow bg-primary-50/30"
-                            >
-                              <Link to={`/session/${session.id}`} className="block">
-                                {session.imageUrl && (
-                                  <img
-                                    src={session.imageUrl}
-                                    alt={session.title}
-                                    className="w-full h-48 object-cover rounded-lg mb-4"
-                                  />
-                                )}
-                                <h3 className="text-lg font-heading font-bold text-gray-900 mb-2 break-words">
-                                  {session.title}
-                                </h3>
-                                <p className="text-sm text-gray-600 mb-4 line-clamp-2 break-words">
-                                  {session.purposeStatement}
-                                </p>
-                                <div className="flex items-center gap-4 text-sm text-gray-500">
-                                  {startDate && (
-                                    <span className="flex items-center gap-1">
-                                      <Calendar className="h-4 w-4" />
-                                      {startDate.toLocaleDateString()}
-                                    </span>
-                                  )}
-                                  <span className="flex items-center gap-1">
-                                    <Users className="h-4 w-4" />
-                                    {session.attendeeCount || 0} / {session.maxGuests}
-                                  </span>
-                                </div>
-                                <div className="mt-4">
-                                  <span className="px-3 py-1 bg-primary-100 text-primary-800 rounded-full text-sm font-medium">
-                                    Completed
-                                  </span>
-                                </div>
-                              </Link>
-                            </motion.div>
-                          )
-                        })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Upcoming Sessions */}
+                {/* Helper function to check if session has ended */}
                 {(() => {
                   const now = new Date()
-                  const upcoming = sessions.filter((s: any) => {
+                  
+                  // Completed Sessions (status === "completed" OR has ended by time)
+                  const completedSessions = sessions.filter((s: any) => {
+                    if (s.status === "completed") return true
+                    if (s.status === "canceled") return false
+                    if (!s.startDate || !s.duration) return false
+                    const startDate = s.startDate?.toDate 
+                      ? s.startDate.toDate() 
+                      : (s.startDate?.seconds 
+                        ? new Date(s.startDate.seconds * 1000) 
+                        : null)
+                    if (!startDate) return false
+                    const endTime = new Date(startDate.getTime() + (s.duration * 60 * 1000))
+                    return endTime <= now
+                  })
+
+                  // Upcoming Sessions (not completed/canceled, startDate > now)
+                  const upcomingSessions = sessions.filter((s: any) => {
                     if (s.status === "completed" || s.status === "canceled") return false
                     if (!s.startDate) return false
                     const startDate = s.startDate?.toDate 
@@ -214,120 +169,181 @@ export default function ProfilePage() {
                         : null)
                     return startDate && startDate > now
                   })
-                  return upcoming.length > 0
-                })() && (
-                  <div className="mb-8">
-                    <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4">
-                      Upcoming Sessions
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {sessions
-                        .filter((s: any) => {
-                          if (s.status === "completed" || s.status === "canceled") return false
-                          if (!s.startDate) return false
-                          const now = new Date()
-                          const startDate = s.startDate?.toDate 
-                            ? s.startDate.toDate() 
-                            : (s.startDate?.seconds 
-                              ? new Date(s.startDate.seconds * 1000) 
-                              : null)
-                          return startDate && startDate > now
-                        })
-                        .map((session: any) => {
-                          const startDate = session.startDate?.toDate 
-                            ? session.startDate.toDate() 
-                            : (session.startDate?.seconds 
-                              ? new Date(session.startDate.seconds * 1000) 
-                              : null)
-                          
-                          return (
-                            <motion.div
-                              key={session.id}
-                              whileHover={{ scale: 1.02 }}
-                              className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow"
-                            >
-                              <Link to={`/session/${session.id}`} className="block">
-                                {session.imageUrl && (
-                                  <img
-                                    src={session.imageUrl}
-                                    alt={session.title}
-                                    className="w-full h-48 object-cover rounded-lg mb-4"
-                                  />
-                                )}
-                                <div className="flex items-start justify-between mb-2">
-                                  <h3 className="text-lg font-heading font-bold text-gray-900 break-words">
-                                    {session.title || 'Untitled Session'}
-                                  </h3>
-                                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                                    session.status === 'published' 
-                                      ? 'bg-green-100 text-green-800'
-                                      : session.status === 'draft'
-                                      ? 'bg-gray-100 text-gray-800'
-                                      : 'bg-yellow-100 text-yellow-800'
-                                  }`}>
-                                    {session.status}
-                                  </span>
-                                </div>
-                                <p className="text-gray-600 text-sm mb-4 line-clamp-2 break-words">
-                                  {session.purposeStatement || session.description}
-                                </p>
-                                <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
-                                  {startDate && (
-                                    <div className="flex items-center gap-1">
-                                      <Calendar className="h-4 w-4" />
-                                      {startDate.toLocaleDateString()}
-                                    </div>
-                                  )}
-                                  <div className="flex items-center gap-1">
-                                    <Users className="h-4 w-4" />
-                                    {session.attendeeCount !== undefined 
-                                      ? `${session.attendeeCount} / ${session.maxGuests} guests`
-                                      : `${session.maxGuests} guests`}
-                                    {session.isFull && (
-                                      <span className="ml-1 text-xs text-red-600">Full</span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-1">
-                                    <span className="font-medium">
-                                      {session.isFree ? 'Free' : `${session.currency || 'USD'} ${session.price || 0}`}
-                                    </span>
-                                  </div>
-                                </div>
-                              </Link>
-                              <div className="flex gap-2 pt-4 border-t border-gray-100">
-                                {session.status !== "completed" && (
-                                  <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    onClick={(e) => {
-                                      e.preventDefault()
-                                      navigate(`/chef/session/edit?id=${session.id}`)
-                                    }}
-                                    className="flex-1"
-                                  >
-                                    <Eye className="h-4 w-4 mr-2" />
-                                    Edit
-                                  </Button>
-                                )}
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={(e) => {
-                                    e.preventDefault()
-                                    navigate(`/session/${session.id}`)
-                                  }}
-                                  className={session.status === "completed" ? "w-full" : "flex-1"}
-                                >
-                                  <UsersRound className="h-4 w-4 mr-2" />
-                                  {session.status === "completed" ? "View Details" : "Attendees"}
-                                </Button>
+
+                  // Past Sessions (not completed/canceled, has ended but status not updated)
+                  const pastSessions = sessions.filter((s: any) => {
+                    if (s.status === "completed" || s.status === "canceled") return false
+                    if (!s.startDate || !s.duration) return false
+                    const startDate = s.startDate?.toDate 
+                      ? s.startDate.toDate() 
+                      : (s.startDate?.seconds 
+                        ? new Date(s.startDate.seconds * 1000) 
+                        : null)
+                    if (!startDate) return false
+                    const endTime = new Date(startDate.getTime() + (s.duration * 60 * 1000))
+                    return endTime <= now && startDate <= now
+                  })
+
+                  // Canceled Sessions
+                  const canceledSessions = sessions.filter((s: any) => s.status === "canceled")
+
+                  const renderSessionCard = (session: any, showEdit: boolean = true) => {
+                    const startDate = session.startDate?.toDate 
+                      ? session.startDate.toDate() 
+                      : (session.startDate?.seconds 
+                        ? new Date(session.startDate.seconds * 1000) 
+                        : null)
+                    const isCompleted = session.status === "completed" || completedSessions.includes(session)
+                    
+                    return (
+                      <motion.div
+                        key={session.id}
+                        whileHover={{ scale: 1.02 }}
+                        className={`border rounded-lg p-6 hover:shadow-md transition-shadow ${
+                          isCompleted 
+                            ? 'border-primary-200 bg-primary-50/30' 
+                            : session.status === "canceled"
+                            ? 'border-red-200 bg-red-50/30'
+                            : 'border-gray-200'
+                        }`}
+                      >
+                        <Link to={`/session/${session.id}`} className="block">
+                          {session.imageUrl && (
+                            <img
+                              src={session.imageUrl}
+                              alt={session.title}
+                              className="w-full h-48 object-cover rounded-lg mb-4"
+                            />
+                          )}
+                          <div className="flex items-start justify-between mb-2">
+                            <h3 className="text-lg font-heading font-bold text-gray-900 break-words">
+                              {session.title || 'Untitled Session'}
+                            </h3>
+                            <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                              session.status === 'published' 
+                                ? 'bg-green-100 text-green-800'
+                                : session.status === 'draft'
+                                ? 'bg-gray-100 text-gray-800'
+                                : session.status === 'completed'
+                                ? 'bg-primary-100 text-primary-800'
+                                : session.status === 'canceled'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-yellow-100 text-yellow-800'
+                            }`}>
+                              {session.status}
+                            </span>
+                          </div>
+                          <p className="text-gray-600 text-sm mb-4 line-clamp-2 break-words">
+                            {session.purposeStatement || session.description}
+                          </p>
+                          <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
+                            {startDate && (
+                              <div className="flex items-center gap-1">
+                                <Calendar className="h-4 w-4" />
+                                {startDate.toLocaleDateString()}
                               </div>
-                            </motion.div>
-                          )
-                        })}
-                    </div>
-                  </div>
-                )}
+                            )}
+                            <div className="flex items-center gap-1">
+                              <Users className="h-4 w-4" />
+                              {session.attendeeCount !== undefined 
+                                ? `${session.attendeeCount} / ${session.maxGuests} guests`
+                                : `${session.maxGuests} guests`}
+                              {session.isFull && (
+                                <span className="ml-1 text-xs text-red-600">Full</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <span className="font-medium">
+                                {session.isFree ? 'Free' : `${session.currency || 'USD'} ${session.price || 0}`}
+                              </span>
+                            </div>
+                          </div>
+                        </Link>
+                        <div className="flex gap-2 pt-4 border-t border-gray-100">
+                          {showEdit && !isCompleted && session.status !== "canceled" && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={(e) => {
+                                e.preventDefault()
+                                navigate(`/chef/session/edit?id=${session.id}`)
+                              }}
+                              className="flex-1"
+                            >
+                              <Eye className="h-4 w-4 mr-2" />
+                              Edit
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={(e) => {
+                              e.preventDefault()
+                              navigate(`/session/${session.id}`)
+                            }}
+                            className={(!showEdit || isCompleted || session.status === "canceled") ? "w-full" : "flex-1"}
+                          >
+                            <UsersRound className="h-4 w-4 mr-2" />
+                            {isCompleted ? "View Details & Reviews" : session.status === "canceled" ? "View Details" : "Attendees"}
+                          </Button>
+                        </div>
+                      </motion.div>
+                    )
+                  }
+
+                  return (
+                    <>
+                      {/* Completed Sessions */}
+                      {completedSessions.length > 0 && (
+                        <div className="mb-8">
+                          <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4 flex items-center gap-2">
+                            <CheckCircle2 className="h-5 w-5 text-primary-500" />
+                            Completed Sessions ({completedSessions.length})
+                          </h3>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {completedSessions.map((session: any) => renderSessionCard(session, false))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Upcoming Sessions */}
+                      {upcomingSessions.length > 0 && (
+                        <div className="mb-8">
+                          <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4">
+                            Upcoming Sessions ({upcomingSessions.length})
+                          </h3>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {upcomingSessions.map((session: any) => renderSessionCard(session, true))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Past Sessions (ended but not marked completed) */}
+                      {pastSessions.length > 0 && (
+                        <div className="mb-8">
+                          <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4">
+                            Past Sessions ({pastSessions.length})
+                          </h3>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {pastSessions.map((session: any) => renderSessionCard(session, false))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Canceled Sessions */}
+                      {canceledSessions.length > 0 && (
+                        <div className="mb-8">
+                          <h3 className="text-lg font-heading font-semibold text-gray-900 mb-4">
+                            Canceled Sessions ({canceledSessions.length})
+                          </h3>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {canceledSessions.map((session: any) => renderSessionCard(session, false))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )
+                })()}
               </>
             ) : (
               <div className="text-center py-12">
