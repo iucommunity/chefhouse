@@ -1850,7 +1850,7 @@ async function sendNotification(
     type,
     sessionId,
     status: "pending",
-    metadata,
+    ...(metadata && { metadata }), // Only include metadata if it's defined (not undefined)
   };
 
   try {
