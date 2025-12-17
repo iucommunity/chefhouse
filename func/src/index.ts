@@ -4504,6 +4504,7 @@ export const processPayoutWithStripe = onCall(async (request) => {
         }
 
         // Create transfer to chef's Connect account
+        // Transfers are synchronous - if successful, money is in connected account
         const transfer = await getStripe().transfers.create({
           amount: amountInCents,
           currency: currency.toLowerCase(),
@@ -4515,7 +4516,8 @@ export const processPayoutWithStripe = onCall(async (request) => {
           },
         });
 
-        // Update payment with transfer details
+        // If transfer is created successfully, mark as paid_out
+        // If it fails, Stripe will throw an error and we'll catch it below
         await paymentDoc.ref.update({
           chefPayoutStatus: "paid_out",
           payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -4738,12 +4740,12 @@ export const stripeConnectWebhook = onRequest(
       if (eventType === "account.updated") {
         const account = event.data.object as Stripe.Account;
         await handleAccountUpdated(account);
-      } else if (eventType === "transfer.created" || eventType === "transfer.paid") {
+      } else if (eventType === "transfer.created" || eventType === "transfer.updated") {
         const transfer = event.data.object as Stripe.Transfer;
         await handleTransferEvent(transfer, eventType);
-      } else if (eventType === "transfer.failed") {
-        const failedTransfer = event.data.object as Stripe.Transfer;
-        await handleTransferFailed(failedTransfer);
+      } else if (eventType === "transfer.reversed") {
+        const reversedTransfer = event.data.object as Stripe.Transfer;
+        await handleTransferReversed(reversedTransfer);
       } else {
         logger.info(`Unhandled event type: ${eventType}`);
       }
@@ -4787,7 +4789,8 @@ async function handleAccountUpdated(account: Stripe.Account) {
 }
 
 /**
- * Handle transfer events
+ * Handle transfer events (created/updated)
+ * Note: Transfers to connected accounts are synchronous, so if created successfully, it's paid
  */
 async function handleTransferEvent(transfer: Stripe.Transfer, eventType: string) {
   try {
@@ -4803,48 +4806,43 @@ async function handleTransferEvent(transfer: Stripe.Transfer, eventType: string)
       return;
     }
 
-    if (eventType === "transfer.paid") {
-      await paymentDoc.ref.update({
-        chefPayoutStatus: "paid_out",
-        payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
-        stripeTransferId: transfer.id,
-      });
-      logger.info(`Marked payment ${transfer.metadata.paymentId} as paid_out via webhook`);
-    }
+    // If transfer is created/updated, mark as paid_out (transfers are synchronous)
+    // The transfer succeeded if we received this event
+    await paymentDoc.ref.update({
+      chefPayoutStatus: "paid_out",
+      payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
+      stripeTransferId: transfer.id,
+    });
+    logger.info(`Marked payment ${transfer.metadata.paymentId} as paid_out via webhook (transfer ${transfer.id})`);
   } catch (error: any) {
     logger.error("Error handling transfer event", error);
   }
 }
 
 /**
- * Handle transfer.failed event
+ * Handle transfer.reversed event
  */
-async function handleTransferFailed(transfer: Stripe.Transfer) {
+async function handleTransferReversed(transfer: Stripe.Transfer) {
   try {
     if (!transfer.metadata?.paymentId) {
-      logger.warn(`Failed transfer ${transfer.id} has no paymentId in metadata`);
+      logger.warn(`Reversed transfer ${transfer.id} has no paymentId in metadata`);
       return;
     }
 
     const paymentDoc = await db.collection("payments").doc(transfer.metadata.paymentId).get();
     if (!paymentDoc.exists) {
-      logger.warn(`Payment ${transfer.metadata.paymentId} not found for failed transfer ${transfer.id}`);
+      logger.warn(`Payment ${transfer.metadata.paymentId} not found for reversed transfer ${transfer.id}`);
       return;
     }
 
-    // Get failure reason from transfer reversal or failure code
-    const failureReason = (transfer as any).failure_message || 
-                         (transfer as any).failure_code || 
-                         "Transfer failed";
-
     await paymentDoc.ref.update({
       chefPayoutStatus: "failed",
-      payoutFailureReason: failureReason,
+      payoutFailureReason: "Transfer reversed",
       stripeTransferId: transfer.id,
     });
 
-    logger.info(`Marked payment ${transfer.metadata.paymentId} as failed via webhook`);
+    logger.info(`Marked payment ${transfer.metadata.paymentId} as failed (reversed) via webhook`);
   } catch (error: any) {
-    logger.error("Error handling transfer.failed", error);
+    logger.error("Error handling transfer.reversed", error);
   }
 }
