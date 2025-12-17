@@ -1,5 +1,5 @@
-import { useParams, useNavigate } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import { 
@@ -16,9 +16,10 @@ import {
   BookmarkCheck,
   CheckCircle2,
   XCircle,
-  CreditCard
+  CreditCard,
+  Star
 } from 'lucide-react'
-import { sessionService, chefProfileService, paymentService } from '../services/firebase'
+import { sessionService, chefProfileService, paymentService, reviewService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import Button from '../components/ui/Button'
 import toast from 'react-hot-toast'
@@ -27,6 +28,15 @@ export default function SessionDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const showReviewForm = searchParams.get('review') === 'true'
+  
+  // Review form state
+  const [rating, setRating] = useState(0)
+  const [whatStoodOut, setWhatStoodOut] = useState('')
+  const [asDescribed, setAsDescribed] = useState('')
+  const [wouldAttendAgain, setWouldAttendAgain] = useState('')
+  const [privateFeedback, setPrivateFeedback] = useState('')
 
   const { data: session, isLoading } = useQuery({
     queryKey: ['session', id],
@@ -167,6 +177,52 @@ export default function SessionDetailPage() {
   const attendanceId = session?.attendanceId
   const paymentStatus = session?.paymentStatus
   const needsPayment = userJoined && !session?.isFree && paymentStatus !== 'paid'
+
+  // Check if session has ended (based on startDate + duration)
+  const hasSessionEnded = (): boolean => {
+    if (!session?.startDate || !session?.duration) return false
+    const startDate = session.startDate?.toDate 
+      ? session.startDate.toDate() 
+      : (session.startDate?.seconds 
+        ? new Date(session.startDate.seconds * 1000) 
+        : null)
+    if (!startDate) return false
+    const endTime = new Date(startDate.getTime() + (session.duration * 60 * 1000))
+    return endTime <= new Date()
+  }
+
+  const isSessionCompleted = session?.status === 'completed' || hasSessionEnded()
+
+  // Check if user can review (session completed/ended, paid, attended)
+  const canReview = isSessionCompleted && 
+                    userJoined && 
+                    (session?.isFree || paymentStatus === 'paid')
+
+  // Review mutation
+  const reviewMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error('Session ID required')
+      if (!rating || rating < 1 || rating > 5) {
+        throw new Error('Please select a rating')
+      }
+      return await reviewService.createReview({
+        sessionId: id,
+        rating,
+        whatStoodOut: whatStoodOut.trim() || undefined,
+        asDescribed: asDescribed.trim() || undefined,
+        wouldAttendAgain: wouldAttendAgain.trim() || undefined,
+        privateFeedback: privateFeedback.trim() || undefined,
+      })
+    },
+    onSuccess: () => {
+      toast.success('Review submitted successfully!')
+      setSearchParams({}) // Remove review param
+      queryClient.invalidateQueries({ queryKey: ['session', id] })
+    },
+    onError: (error: any) => {
+      toast.error(error.message || 'Failed to submit review')
+    },
+  })
 
   // Get attendees if user is the chef (only when session is loaded and user is owner)
   const { data: attendees, isLoading: isLoadingAttendees } = useQuery({
@@ -483,19 +539,44 @@ export default function SessionDetailPage() {
                 {isOwner ? (
                   <div className="text-center py-4">
                     <p className="text-gray-600 mb-2">This is your session</p>
-                    <Button
-                      variant="outline"
-                      onClick={() => navigate(`/chef/session/edit?id=${id}`)}
-                    >
-                      Manage Session
-                    </Button>
+                    {!isSessionCompleted && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => navigate(`/chef/session/edit?id=${id}`)}
+                      >
+                        Manage Session
+                      </Button>
+                    )}
+                    {isSessionCompleted && (
+                      <div className="bg-primary-50 border border-primary-200 rounded-lg p-4">
+                        <p className="text-sm font-medium text-primary-900">Session Completed</p>
+                        <p className="text-xs text-primary-700 mt-1">This session has ended</p>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <>
-                    <div className="flex flex-col gap-3">
-                      {userJoined ? (
-                        <>
-                          {needsPayment ? (
+                    {isSessionCompleted ? (
+                      // Session completed - show review prompt or completion message
+                      <div className="bg-gray-50 border border-gray-200 rounded-lg p-6 text-center">
+                        <CheckCircle2 className="h-8 w-8 text-gray-400 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-gray-900 mb-1">Session Completed</p>
+                        <p className="text-xs text-gray-600 mb-4">This session has ended</p>
+                        {canReview && !showReviewForm && (
+                          <Button
+                            onClick={() => setSearchParams({ review: 'true' })}
+                            variant="primary"
+                          >
+                            <Star className="h-4 w-4 mr-2" />
+                            Leave a Review
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {userJoined ? (
+                          <>
+                            {needsPayment ? (
                             <Button
                               size="lg"
                               className="w-full"
@@ -544,16 +625,18 @@ export default function SessionDetailPage() {
                               )}
                             </div>
                           )}
-                          <Button
-                            size="lg"
-                            variant="outline"
-                            className="w-full"
-                            onClick={() => cancelJoinMutation.mutate()}
-                            disabled={cancelJoinMutation.isPending}
-                          >
-                            <XCircle className="h-5 w-5 mr-2" />
-                            Cancel Join
-                          </Button>
+                          {!isSessionCompleted && (
+                            <Button
+                              size="lg"
+                              variant="secondary"
+                              className="w-full"
+                              onClick={() => cancelJoinMutation.mutate()}
+                              disabled={cancelJoinMutation.isPending}
+                            >
+                              <XCircle className="h-5 w-5 mr-2" />
+                              Cancel Join
+                            </Button>
+                          )}
                         </>
                       ) : (
                         <Button
@@ -572,31 +655,34 @@ export default function SessionDetailPage() {
                           )}
                         </Button>
                       )}
-                      <Button
-                        size="lg"
-                        variant="outline"
-                        onClick={() => {
-                          if (isSaved) {
-                            unsaveMutation.mutate()
-                          } else {
-                            saveMutation.mutate()
-                          }
-                        }}
-                        disabled={saveMutation.isPending || unsaveMutation.isPending}
-                      >
-                        {isSaved ? (
-                          <>
-                            <BookmarkCheck className="h-5 w-5 mr-2" />
-                            Saved
-                          </>
-                        ) : (
-                          <>
-                            <Bookmark className="h-5 w-5 mr-2" />
-                            Save
-                          </>
-                        )}
-                      </Button>
+                      {!isSessionCompleted && (
+                        <Button
+                          size="lg"
+                          variant="secondary"
+                          onClick={() => {
+                            if (isSaved) {
+                              unsaveMutation.mutate()
+                            } else {
+                              saveMutation.mutate()
+                            }
+                          }}
+                          disabled={saveMutation.isPending || unsaveMutation.isPending}
+                        >
+                          {isSaved ? (
+                            <>
+                              <BookmarkCheck className="h-5 w-5 mr-2" />
+                              Saved
+                            </>
+                          ) : (
+                            <>
+                              <Bookmark className="h-5 w-5 mr-2" />
+                              Save
+                            </>
+                          )}
+                        </Button>
+                      )}
                     </div>
+                    )}
                     {session.isInviteOnly && (
                       <p className="text-sm text-gray-500 text-center">
                         This is an invite-only session
@@ -626,6 +712,173 @@ export default function SessionDetailPage() {
             )}
           </div>
         </motion.div>
+
+        {/* Review Form */}
+        {showReviewForm && canReview && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="bg-white rounded-xl shadow-sm p-8 mb-6"
+          >
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-2xl font-heading font-bold text-gray-900 flex items-center gap-2">
+                <Star className="h-6 w-6 text-primary-500" />
+                Leave a Review
+              </h2>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSearchParams({})}
+              >
+                Cancel
+              </Button>
+            </div>
+
+            <div className="space-y-6">
+              {/* Rating */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-3">
+                  Overall Rating <span className="text-red-500">*</span>
+                </label>
+                <div className="flex gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setRating(star)}
+                      className="focus:outline-none transition-transform hover:scale-110"
+                    >
+                      <Star
+                        className={`h-8 w-8 ${
+                          star <= rating
+                            ? 'fill-primary-500 text-primary-500'
+                            : 'text-gray-300'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+                {rating > 0 && (
+                  <p className="mt-2 text-sm text-gray-600">
+                    {rating === 1 && 'Poor'}
+                    {rating === 2 && 'Fair'}
+                    {rating === 3 && 'Good'}
+                    {rating === 4 && 'Very Good'}
+                    {rating === 5 && 'Excellent'}
+                  </p>
+                )}
+              </div>
+
+              {/* What Stood Out */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  What stood out? (Optional)
+                </label>
+                <textarea
+                  value={whatStoodOut}
+                  onChange={(e) => setWhatStoodOut(e.target.value)}
+                  placeholder="What made this session memorable?"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
+                  rows={3}
+                />
+              </div>
+
+              {/* As Described */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Was it as described? (Optional)
+                </label>
+                <textarea
+                  value={asDescribed}
+                  onChange={(e) => setAsDescribed(e.target.value)}
+                  placeholder="Did the session match what was advertised?"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
+                  rows={3}
+                />
+              </div>
+
+              {/* Would Attend Again */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Would you attend again? (Optional)
+                </label>
+                <textarea
+                  value={wouldAttendAgain}
+                  onChange={(e) => setWouldAttendAgain(e.target.value)}
+                  placeholder="Would you recommend this session to others?"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
+                  rows={3}
+                />
+              </div>
+
+              {/* Private Feedback */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Private Feedback to Chef (Optional)
+                </label>
+                <textarea
+                  value={privateFeedback}
+                  onChange={(e) => setPrivateFeedback(e.target.value)}
+                  placeholder="This feedback will only be visible to the chef..."
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
+                  rows={4}
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  This message will only be seen by the chef, not published publicly.
+                </p>
+              </div>
+
+              {/* Submit Button */}
+              <div className="flex gap-3 pt-4">
+                <Button
+                  onClick={() => reviewMutation.mutate()}
+                  disabled={reviewMutation.isPending || rating === 0}
+                  className="flex-1"
+                  size="lg"
+                >
+                  {reviewMutation.isPending ? 'Submitting...' : 'Submit Review'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => setSearchParams({})}
+                  disabled={reviewMutation.isPending}
+                  size="lg"
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Review Prompt (if session completed but review form not shown) */}
+        {!showReviewForm && canReview && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="bg-primary-50 border border-primary-200 rounded-xl p-6 mb-6"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-heading font-semibold text-gray-900 mb-1">
+                  Share Your Experience
+                </h3>
+                <p className="text-sm text-gray-600">
+                  Help others by leaving a review of this completed session.
+                </p>
+              </div>
+              <Button
+                onClick={() => setSearchParams({ review: 'true' })}
+                variant="primary"
+              >
+                <Star className="h-4 w-4 mr-2" />
+                Leave a Review
+              </Button>
+            </div>
+          </motion.div>
+        )}
       </div>
     </div>
   )

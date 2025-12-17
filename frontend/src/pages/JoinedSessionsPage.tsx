@@ -32,8 +32,32 @@ export default function JoinedSessionsPage() {
 
   // Separate upcoming, past, and completed sessions
   const now = new Date()
+  
+  // Helper function to check if session has ended
+  const hasSessionEnded = (session: any): boolean => {
+    if (!session.startDate || !session.duration) return false
+    const startDate = session.startDate?.toDate 
+      ? session.startDate.toDate() 
+      : (session.startDate?.seconds 
+        ? new Date(session.startDate.seconds * 1000) 
+        : null)
+    if (!startDate) return false
+    
+    // Calculate end time (startDate + duration in minutes)
+    const endTime = new Date(startDate.getTime() + (session.duration * 60 * 1000))
+    return endTime <= now
+  }
+  
+  // First, filter completed sessions (status === "completed" OR session has ended)
+  const completedSessions = (joinedSessions || []).filter((session: any) => {
+    return session.status === "completed" || hasSessionEnded(session)
+  })
+
+  // Then filter upcoming and past (excluding completed)
   const upcomingSessions = (joinedSessions || []).filter((session: any) => {
-    if (!session.startDate || session.status === "completed" || session.status === "canceled") return false
+    // Exclude completed, canceled, and ended sessions
+    if (session.status === "completed" || session.status === "canceled" || hasSessionEnded(session)) return false
+    if (!session.startDate) return false
     const startDate = session.startDate?.toDate 
       ? session.startDate.toDate() 
       : (session.startDate?.seconds 
@@ -43,17 +67,15 @@ export default function JoinedSessionsPage() {
   })
 
   const pastSessions = (joinedSessions || []).filter((session: any) => {
-    if (!session.startDate || session.status === "completed" || session.status === "canceled") return false
+    // Exclude completed, canceled, and ended sessions
+    if (session.status === "completed" || session.status === "canceled" || hasSessionEnded(session)) return false
+    if (!session.startDate) return false
     const startDate = session.startDate?.toDate 
       ? session.startDate.toDate() 
       : (session.startDate?.seconds 
         ? new Date(session.startDate.seconds * 1000) 
         : null)
     return startDate && startDate <= now
-  })
-
-  const completedSessions = (joinedSessions || []).filter((session: any) => {
-    return session.status === "completed"
   })
 
   return (
