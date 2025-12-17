@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { ArrowLeft, User, MapPin, Utensils, Heart, Sparkles, Check, Upload, X, Edit, XCircle } from 'lucide-react'
+import { ArrowLeft, User, MapPin, Utensils, Heart, Sparkles, Check, Upload, X, Edit, XCircle, CheckCircle2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { fanProfileService, storageService } from '../services/firebase'
 import { auth } from '../config/firebase'
@@ -414,41 +414,38 @@ export default function FanProfileSetupPage() {
       <div className="max-w-3xl mx-auto">
         {/* Header */}
         <div className="mb-8">
-          <Button
-            variant="ghost"
-            onClick={() => {
-              if (isEditMode) {
-                setIsEditMode(false)
-              } else {
-                navigate(-1)
-              }
-            }}
-            className="mb-4"
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            {isEditMode ? 'Cancel Edit' : 'Back'}
-          </Button>
+          {!isEditMode && (
+            <Button
+              variant="ghost"
+              onClick={() => navigate(-1)}
+              className="mb-4"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+          )}
           <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900 mb-2">
-                {profileExists ? 'Edit Your Profile' : 'Complete Your Profile'}
-              </h1>
-              <p className="text-gray-600">
-                {profileExists 
-                  ? 'Update your preferences to get better session recommendations'
-                  : 'Tell us about yourself to personalize your ChefHouse experience'}
-              </p>
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 bg-orange-50 rounded-full flex items-center justify-center">
+                <User className="h-6 w-6 text-orange-500" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-heading font-bold text-gray-900">
+                  {profileExists ? 'Edit Your Profile' : 'Complete Your Profile'}
+                </h1>
+                <p className="text-sm text-gray-500">
+                  {profileCompleted ? 'Complete' : 'Incomplete'} • Personalize your ChefHouse experience
+                </p>
+              </div>
             </div>
-            {isEditMode && (
-              <Button
-                variant="ghost"
-                onClick={() => setIsEditMode(false)}
-                className="text-gray-600"
-              >
-                <XCircle className="w-4 h-4 mr-2" />
-                Close
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {profileCompleted && (
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-green-50 text-green-700 rounded-full text-sm font-medium">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Complete
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -683,13 +680,13 @@ export default function FanProfileSetupPage() {
               variant="primary"
               className="px-8"
             >
-              {saveProfileMutation.isPending ? 'Saving...' : isEditing ? 'Update Profile' : 'Complete Setup'}
+              {saveProfileMutation.isPending ? 'Saving...' : profileExists ? 'Update Profile' : 'Complete Setup'}
             </Button>
           </div>
         </motion.form>
 
         {/* Skip Option (only if not editing) */}
-        {!isEditing && (
+        {!profileExists && (
           <div className="text-center mt-4">
             <button
               onClick={() => navigate('/')}

@@ -653,21 +653,17 @@ export default function ChefProfileCreatePage() {
       <div className="bg-white border-b border-gray-200">
         <div className="container-custom py-6">
           <div className="flex items-center gap-4 mb-4">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (isEditMode) {
-                  setIsEditMode(false)
-                } else {
-                  navigate(-1)
-                }
-              }}
-              className="flex items-center gap-2"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              {isEditMode ? 'Cancel Edit' : 'Back'}
-            </Button>
+            {!isEditMode && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(-1)}
+                className="flex items-center gap-2"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Back
+              </Button>
+            )}
           </div>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -689,16 +685,6 @@ export default function ChefProfileCreatePage() {
                   <Eye className="h-4 w-4" />
                   Published
                 </div>
-              )}
-              {isEditMode && (
-                <Button
-                  variant="ghost"
-                  onClick={() => setIsEditMode(false)}
-                  className="text-gray-600"
-                >
-                  <XCircle className="w-4 h-4 mr-2" />
-                  Close
-                </Button>
               )}
             </div>
           </div>
@@ -1081,24 +1067,26 @@ export default function ChefProfileCreatePage() {
             transition={{ delay: 0.7 }}
             className="flex items-center justify-between pt-6 border-t border-gray-200"
           >
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={async () => {
-                try {
-                  // Auto-save before leaving
-                  await handleSaveDraft()
-                  navigate('/feed')
-                } catch (error) {
-                  // Error already handled in handleSaveDraft
-                }
-              }}
-              isLoading={isSaving}
-              disabled={isSaving || isPublishing}
-            >
-              <Save className="h-4 w-4 mr-2" />
-              Save & Close
-            </Button>
+            {!isPublished && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={async () => {
+                  try {
+                    // Auto-save before leaving
+                    await handleSaveDraft()
+                    navigate('/feed')
+                  } catch (error) {
+                    // Error already handled in handleSaveDraft
+                  }
+                }}
+                isLoading={isSaving}
+                disabled={isSaving || isPublishing}
+              >
+                <Save className="h-4 w-4 mr-2" />
+                Save & Close
+              </Button>
+            )}
             <div className="flex gap-3">
               <Button
                 type="button"
