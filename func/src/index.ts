@@ -4267,15 +4267,42 @@ export const createStripeConnectAccount = onCall(async (request) => {
     }
 
     // Create Stripe Connect account (Express account type for simplicity)
-    const account = await getStripe().accounts.create({
-      type: "express",
-      country: "US", // TODO: Get from chef profile or user preference
-      email: (await admin.auth().getUser(auth.uid)).email || undefined,
-      capabilities: {
-        card_payments: {requested: true},
-        transfers: {requested: true},
-      },
-    });
+    let account: Stripe.Account;
+    try {
+      account = await getStripe().accounts.create({
+        type: "express",
+        country: "US", // TODO: Get from chef profile or user preference
+        email: (await admin.auth().getUser(auth.uid)).email || undefined,
+        capabilities: {
+          card_payments: {requested: true},
+          transfers: {requested: true},
+        },
+      });
+    } catch (stripeError: any) {
+      logger.error("Stripe API error creating Connect account", {
+        error: stripeError.message,
+        type: stripeError.type,
+        code: stripeError.code,
+      });
+      
+      // Check for specific Stripe Connect errors
+      if (stripeError.type === "StripeInvalidRequestError") {
+        if (stripeError.message?.includes("signed up for Connect") || 
+            stripeError.code === "account_invalid") {
+          throw new HttpsError(
+            "failed-precondition",
+            "Stripe Connect is not enabled for this account. Please enable Stripe Connect in your Stripe Dashboard: https://dashboard.stripe.com/settings/connect"
+          );
+        }
+        throw new HttpsError("invalid-argument", stripeError.message || "Invalid Stripe Connect request");
+      }
+      
+      // Re-throw Stripe errors with better context
+      throw new HttpsError(
+        "internal",
+        `Stripe error: ${stripeError.message || "Failed to create Connect account"}. Please ensure Stripe Connect is enabled in your Stripe Dashboard.`
+      );
+    }
 
     // Store Connect account ID in chef profile
     await chefProfileQuery.docs[0].ref.update({
