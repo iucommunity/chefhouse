@@ -1854,12 +1854,24 @@ async function sendNotification(
   };
 
   try {
+    logger.info(`[sendNotification] Creating notification document`, {
+      notificationId: notificationRef.id,
+      userId,
+      type,
+      sessionId
+    });
+
     await notificationRef.set({
       ...notificationData,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    logger.info(`Attempting to send notification ${type} to user ${userId} for session ${sessionId}`);
+    logger.info(`[sendNotification] Notification document saved, now sending email`, {
+      notificationId: notificationRef.id,
+      type,
+      userId
+    });
+
     await sendFn();
 
     await notificationRef.update({
@@ -1867,7 +1879,7 @@ async function sendNotification(
       sentAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    logger.info(`Notification ${type} sent successfully to user ${userId} for session ${sessionId}`);
+    logger.info(`[sendNotification] Notification ${type} sent successfully to user ${userId} for session ${sessionId}`);
   } catch (error: any) {
     logger.error(`Failed to send notification ${type} to user ${userId}`, {
       error: error.message,
@@ -2514,27 +2526,48 @@ export const stripeWebhook = onRequest(
         }
 
         // Get session and user data for notifications
+        logger.info(`[NOTIFICATION] Starting notification process for payment ${paymentId}`, {
+          payerId: paymentData.payerId,
+          chefId: paymentData.chefId,
+          sessionId: paymentData.sessionId
+        });
+
         const sessionDoc = await db.collection("sessions").doc(paymentData.sessionId).get();
         
         if (!sessionDoc.exists) {
-          logger.error(`Session ${paymentData.sessionId} not found for payment ${paymentId}`);
+          logger.error(`[NOTIFICATION] Session ${paymentData.sessionId} not found for payment ${paymentId}`);
+        } else {
+          logger.info(`[NOTIFICATION] Session found: ${sessionDoc.id}`);
         }
 
         let payerDoc;
         let chefDoc;
         try {
+          logger.info(`[NOTIFICATION] Fetching user data for payer ${paymentData.payerId} and chef ${paymentData.chefId}`);
           payerDoc = await auth.getUser(paymentData.payerId);
           chefDoc = await auth.getUser(paymentData.chefId);
+          logger.info(`[NOTIFICATION] User data fetched - payerEmail: ${payerDoc.email}, chefEmail: ${chefDoc.email}`);
         } catch (error: any) {
-          logger.error(`Error getting user data for notifications: ${error.message}`, {
+          logger.error(`[NOTIFICATION] Error getting user data for notifications: ${error.message}`, {
             payerId: paymentData.payerId,
-            chefId: paymentData.chefId
+            chefId: paymentData.chefId,
+            error: error.message,
+            stack: error.stack
           });
         }
 
         // Send notifications (wrapped in try-catch to not block webhook response)
+        logger.info(`[NOTIFICATION] Attempting to send notifications`, {
+          sessionExists: sessionDoc.exists,
+          hasPayerDoc: !!payerDoc,
+          payerEmail: payerDoc?.email,
+          hasChefDoc: !!chefDoc,
+          chefEmail: chefDoc?.email
+        });
+
         try {
           if (sessionDoc.exists && payerDoc && payerDoc.email) {
+            logger.info(`[NOTIFICATION] Conditions met, proceeding with notification sending`);
             const sessionData = sessionDoc.data() as SessionData;
             const chefProfileQuery = await db
               .collection("chefProfiles")
@@ -2609,13 +2642,21 @@ export const stripeWebhook = onRequest(
               }
             }
           } else {
-            logger.warn(`Cannot send notifications: sessionExists=${sessionDoc.exists}, payerEmail=${payerDoc?.email}, chefEmail=${chefDoc?.email}`);
+            logger.warn(`[NOTIFICATION] Cannot send notifications - conditions not met`, {
+              sessionExists: sessionDoc.exists,
+              hasPayerDoc: !!payerDoc,
+              payerEmail: payerDoc?.email,
+              hasChefDoc: !!chefDoc,
+              chefEmail: chefDoc?.email
+            });
           }
         } catch (notificationError: any) {
-          logger.error("Error sending notifications (non-blocking)", {
+          logger.error("[NOTIFICATION] Error sending notifications (non-blocking)", {
             error: notificationError.message,
             stack: notificationError.stack,
-            paymentId
+            paymentId,
+            payerId: paymentData.payerId,
+            chefId: paymentData.chefId
           });
         }
 
