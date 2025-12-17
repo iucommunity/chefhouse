@@ -401,6 +401,34 @@ export const paymentService = {
     const result = await processRefundFn({ paymentId, reason })
     return result.data as { success: boolean; refundId: string }
   },
+  
+  // Get chef earnings summary
+  getChefEarnings: async () => {
+    const getChefEarningsFn = httpsCallable(functions, 'getChefEarnings')
+    const result = await getChefEarningsFn({})
+    return result.data as any
+  },
+  
+  // Schedule payouts for eligible payments
+  schedulePayouts: async (chefId?: string) => {
+    const schedulePayoutsFn = httpsCallable(functions, 'schedulePayouts')
+    const result = await schedulePayoutsFn({ chefId })
+    return result.data as any
+  },
+  
+  // Process manual payout (mark as paid_out)
+  processPayout: async (paymentIds: string[], chefId?: string) => {
+    const processPayoutFn = httpsCallable(functions, 'processPayout')
+    const result = await processPayoutFn({ paymentIds, chefId })
+    return result.data as any
+  },
+  
+  // Process payout using Stripe Connect transfer
+  processPayoutWithStripe: async (paymentIds: string[], chefId?: string) => {
+    const processPayoutWithStripeFn = httpsCallable(functions, 'processPayoutWithStripe')
+    const result = await processPayoutWithStripeFn({ paymentIds, chefId })
+    return result.data as any
+  },
 }
 
 // Review Service

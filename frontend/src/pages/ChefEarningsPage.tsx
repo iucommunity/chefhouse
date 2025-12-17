@@ -95,9 +95,26 @@ export default function ChefEarningsPage() {
     mutationFn: async () => {
       return await paymentService.schedulePayouts()
     },
-    onSuccess: (data) => {
-      toast.success(data.message || 'Payouts scheduled successfully')
-      queryClient.invalidateQueries({ queryKey: ['chefEarnings', 'chefPayments'] })
+    onSuccess: async (data: any) => {
+      if (data.scheduledCount > 0) {
+        toast.success(data.message || 'Payouts scheduled successfully')
+      } else {
+        // Show detailed reasons why no payouts were scheduled
+        if (data.reasons && data.reasons.length > 0) {
+          const reasonsText = data.reasons.slice(0, 3).join('; ') // Show first 3 reasons
+          toast.error(
+            `No payouts scheduled. ${data.pendingCount || 0} pending. ${reasonsText}${data.reasons.length > 3 ? '...' : ''}`,
+            { duration: 6000 }
+          )
+        } else {
+          toast.info(data.message || `No payouts to schedule. ${data.pendingCount || 0} pending.`)
+        }
+      }
+      // Force immediate refetch of both queries
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: ['chefEarnings'] }),
+        queryClient.refetchQueries({ queryKey: ['chefPayments'] })
+      ])
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to schedule payouts')
@@ -113,9 +130,13 @@ export default function ChefEarningsPage() {
         return await paymentService.processPayout(paymentIds)
       }
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       toast.success(data.message || 'Payouts processed successfully')
-      queryClient.invalidateQueries({ queryKey: ['chefEarnings', 'chefPayments'] })
+      // Force immediate refetch of both queries
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: ['chefEarnings'] }),
+        queryClient.refetchQueries({ queryKey: ['chefPayments'] })
+      ])
     },
     onError: (error: any) => {
       toast.error(error.message || 'Failed to process payouts')

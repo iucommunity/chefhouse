@@ -4037,20 +4037,38 @@ export const schedulePayouts = onCall(async (request) => {
     const now = Date.now();
     let scheduledCount = 0;
     let totalAmount = 0;
+    const reasons: string[] = [];
+
+    logger.info(`[schedulePayouts] Found ${paymentsQuery.docs.length} pending payouts for chef ${targetChefId}`);
 
     for (const paymentDoc of paymentsQuery.docs) {
       const payment = paymentDoc.data() as PaymentData;
       
       // Get session to check completion time
       const sessionDoc = await db.collection("sessions").doc(payment.sessionId).get();
-      if (!sessionDoc.exists) continue;
+      if (!sessionDoc.exists) {
+        logger.warn(`[schedulePayouts] Session ${payment.sessionId} not found for payment ${paymentDoc.id}`);
+        reasons.push(`Payment ${paymentDoc.id}: Session not found`);
+        continue;
+      }
 
       const sessionData = sessionDoc.data() as SessionData;
       const sessionEnd = sessionData.startDate.toMillis() + (sessionData.duration * 60 * 1000);
       const hoursSinceEnd = (now - sessionEnd) / (1000 * 60 * 60);
+      const sessionEnded = sessionData.status === "completed" || sessionEnd <= now;
+
+      logger.info(`[schedulePayouts] Checking payment ${paymentDoc.id}`, {
+        paymentId: paymentDoc.id,
+        sessionStatus: sessionData.status,
+        sessionEnd: new Date(sessionEnd).toISOString(),
+        sessionEnded,
+        hoursSinceEnd: hoursSinceEnd.toFixed(2),
+        requiredHours: PAYOUT_DELAY_HOURS,
+        eligible: sessionEnded && hoursSinceEnd >= PAYOUT_DELAY_HOURS,
+      });
 
       // Check if eligible: session completed and 48h passed
-      if ((sessionData.status === "completed" || sessionEnd <= now) && hoursSinceEnd >= PAYOUT_DELAY_HOURS) {
+      if (sessionEnded && hoursSinceEnd >= PAYOUT_DELAY_HOURS) {
         // Check for disputes (placeholder)
         const hasDispute = false; // TODO: Check disputes collection
         
@@ -4062,16 +4080,35 @@ export const schedulePayouts = onCall(async (request) => {
           
           scheduledCount++;
           totalAmount += payment.chefPayoutAmount || 0;
+          logger.info(`[schedulePayouts] Scheduled payment ${paymentDoc.id}`, {
+            paymentId: paymentDoc.id,
+            amount: payment.chefPayoutAmount,
+          });
+        } else {
+          reasons.push(`Payment ${paymentDoc.id}: Has dispute`);
+        }
+      } else {
+        if (!sessionEnded) {
+          reasons.push(`Payment ${paymentDoc.id}: Session not ended yet (status: ${sessionData.status}, ends: ${new Date(sessionEnd).toISOString()})`);
+        } else if (hoursSinceEnd < PAYOUT_DELAY_HOURS) {
+          const remainingHours = (PAYOUT_DELAY_HOURS - hoursSinceEnd).toFixed(1);
+          reasons.push(`Payment ${paymentDoc.id}: ${remainingHours} hours remaining before payout delay (${hoursSinceEnd.toFixed(1)}/${PAYOUT_DELAY_HOURS} hours)`);
         }
       }
     }
 
-    logger.info(`Scheduled ${scheduledCount} payouts for chef ${targetChefId}, total: $${totalAmount}`);
+    logger.info(`Scheduled ${scheduledCount} payouts for chef ${targetChefId}, total: $${totalAmount}`, {
+      scheduledCount,
+      totalAmount,
+      reasons: reasons.length > 0 ? reasons : undefined,
+    });
 
     return {
       scheduledCount,
       totalAmount,
       message: `Scheduled ${scheduledCount} payout(s) totaling $${totalAmount.toFixed(2)}`,
+      reasons: reasons.length > 0 ? reasons : undefined,
+      pendingCount: paymentsQuery.docs.length,
     };
   } catch (error: any) {
     logger.error("Schedule payouts error", error);
