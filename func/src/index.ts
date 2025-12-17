@@ -39,6 +39,10 @@ function getStripe(): Stripe {
 // Platform fee percentage (e.g., 10% = 0.10)
 const PLATFORM_FEE_PERCENTAGE = 0.10;
 
+// Payout configuration
+const MINIMUM_PAYOUT_THRESHOLD = 50; // Minimum $50 to process payout
+const PAYOUT_DELAY_HOURS = 48; // Payout 48 hours after session completion
+
 // Set global options for all functions
 setGlobalOptions({
   maxInstances: 10,
@@ -133,6 +137,11 @@ interface ChefProfileData {
   verified: boolean;
   createdAt: admin.firestore.Timestamp;
   updatedAt: admin.firestore.Timestamp;
+  // Stripe Connect
+  stripeConnectAccountId?: string;
+  stripeConnectAccountStatus?: "pending" | "active" | "restricted";
+  stripeConnectChargesEnabled?: boolean;
+  stripeConnectPayoutsEnabled?: boolean;
 }
 
 // Register user (creates Firebase Auth user + Firestore user doc)
@@ -1870,8 +1879,13 @@ interface PaymentData {
   paidAt?: admin.firestore.Timestamp;
   refundedAt?: admin.firestore.Timestamp;
   refundReason?: string;
-  chefPayoutStatus?: "pending_payout" | "paid_out";
+  chefPayoutStatus?: "pending_payout" | "scheduled" | "paid_out" | "failed";
   chefPayoutAmount?: number;
+  payoutScheduledAt?: admin.firestore.Timestamp;
+  payoutPaidAt?: admin.firestore.Timestamp;
+  payoutFailureReason?: string;
+  stripeConnectAccountId?: string;
+  stripeTransferId?: string;
 }
 
 interface NotificationData {
@@ -2319,8 +2333,13 @@ interface PaymentData {
   paidAt?: admin.firestore.Timestamp;
   refundedAt?: admin.firestore.Timestamp;
   refundReason?: string;
-  chefPayoutStatus?: "pending_payout" | "paid_out";
+  chefPayoutStatus?: "pending_payout" | "scheduled" | "paid_out" | "failed";
   chefPayoutAmount?: number;
+  payoutScheduledAt?: admin.firestore.Timestamp;
+  payoutPaidAt?: admin.firestore.Timestamp;
+  payoutFailureReason?: string;
+  stripeConnectAccountId?: string;
+  stripeTransferId?: string;
 }
 
 /**
@@ -3895,5 +3914,937 @@ async function calculateChefReputation(chefId: string): Promise<void> {
   } catch (error: any) {
     logger.error(`Error calculating reputation for chef ${chefId}`, error);
     throw error;
+  }
+}
+
+/**
+ * Get chef earnings summary with payout eligibility
+ */
+export const getChefEarnings = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Get all payments for this chef
+    const paymentsQuery = await db
+      .collection("payments")
+      .where("chefId", "==", auth.uid)
+      .orderBy("createdAt", "desc")
+      .get();
+
+    let totalEarnings = 0;
+    let pendingPayouts = 0;
+    let scheduledPayouts = 0;
+    let paidOut = 0;
+    let totalPlatformFees = 0;
+    let totalRevenue = 0;
+    let refundedAmount = 0;
+    let eligibleForPayout = 0;
+
+    const now = Date.now();
+
+    for (const paymentDoc of paymentsQuery.docs) {
+      const payment = paymentDoc.data() as PaymentData;
+      
+      if (payment.status === "paid") {
+        const payoutAmount = payment.chefPayoutAmount || 0;
+        const platformFee = payment.amount?.platformFee || 0;
+        const basePrice = payment.amount?.basePrice || 0;
+
+        totalEarnings += payoutAmount;
+        totalPlatformFees += platformFee;
+        totalRevenue += basePrice;
+
+        if (payment.chefPayoutStatus === "pending_payout") {
+          pendingPayouts += payoutAmount;
+          
+          // Check if eligible for payout (48h after session completion)
+          const sessionDoc = await db.collection("sessions").doc(payment.sessionId).get();
+          if (sessionDoc.exists) {
+            const sessionData = sessionDoc.data() as SessionData;
+            const sessionEnd = sessionData.startDate.toMillis() + (sessionData.duration * 60 * 1000);
+            const hoursSinceEnd = (now - sessionEnd) / (1000 * 60 * 60);
+            
+            // Check if session is completed and 48h have passed
+            if ((sessionData.status === "completed" || sessionEnd <= now) && hoursSinceEnd >= PAYOUT_DELAY_HOURS) {
+              // Check for disputes (no disputes collection yet, but placeholder)
+              const hasDispute = false; // TODO: Check disputes collection
+              
+              if (!hasDispute) {
+                eligibleForPayout += payoutAmount;
+              }
+            }
+          }
+        } else if (payment.chefPayoutStatus === "scheduled") {
+          scheduledPayouts += payoutAmount;
+        } else if (payment.chefPayoutStatus === "paid_out") {
+          paidOut += payoutAmount;
+        }
+      } else if (payment.status === "refunded") {
+        refundedAmount += payment.chefPayoutAmount || 0;
+      }
+    }
+
+    const netPayable = pendingPayouts + scheduledPayouts;
+    const canPayout = netPayable >= MINIMUM_PAYOUT_THRESHOLD;
+
+    return {
+      totalEarnings,
+      pendingPayouts,
+      scheduledPayouts,
+      paidOut,
+      totalPlatformFees,
+      totalRevenue,
+      refundedAmount,
+      netPayable,
+      eligibleForPayout,
+      canPayout,
+      minimumThreshold: MINIMUM_PAYOUT_THRESHOLD,
+      payoutDelayHours: PAYOUT_DELAY_HOURS,
+    };
+  } catch (error: any) {
+    logger.error("Get chef earnings error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get earnings");
+  }
+});
+
+/**
+ * Schedule payouts for eligible payments (manual trigger or scheduled)
+ */
+export const schedulePayouts = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {chefId} = request.data as {chefId?: string};
+    const targetChefId = chefId || auth.uid;
+
+    // Get all pending payouts for this chef
+    const paymentsQuery = await db
+      .collection("payments")
+      .where("chefId", "==", targetChefId)
+      .where("status", "==", "paid")
+      .where("chefPayoutStatus", "==", "pending_payout")
+      .get();
+
+    const now = Date.now();
+    let scheduledCount = 0;
+    let totalAmount = 0;
+
+    for (const paymentDoc of paymentsQuery.docs) {
+      const payment = paymentDoc.data() as PaymentData;
+      
+      // Get session to check completion time
+      const sessionDoc = await db.collection("sessions").doc(payment.sessionId).get();
+      if (!sessionDoc.exists) continue;
+
+      const sessionData = sessionDoc.data() as SessionData;
+      const sessionEnd = sessionData.startDate.toMillis() + (sessionData.duration * 60 * 1000);
+      const hoursSinceEnd = (now - sessionEnd) / (1000 * 60 * 60);
+
+      // Check if eligible: session completed and 48h passed
+      if ((sessionData.status === "completed" || sessionEnd <= now) && hoursSinceEnd >= PAYOUT_DELAY_HOURS) {
+        // Check for disputes (placeholder)
+        const hasDispute = false; // TODO: Check disputes collection
+        
+        if (!hasDispute) {
+          await paymentDoc.ref.update({
+            chefPayoutStatus: "scheduled",
+            payoutScheduledAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          
+          scheduledCount++;
+          totalAmount += payment.chefPayoutAmount || 0;
+        }
+      }
+    }
+
+    logger.info(`Scheduled ${scheduledCount} payouts for chef ${targetChefId}, total: $${totalAmount}`);
+
+    return {
+      scheduledCount,
+      totalAmount,
+      message: `Scheduled ${scheduledCount} payout(s) totaling $${totalAmount.toFixed(2)}`,
+    };
+  } catch (error: any) {
+    logger.error("Schedule payouts error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to schedule payouts");
+  }
+});
+
+/**
+ * Process manual payout (mark as paid_out)
+ * This is for manual payout processing by platform admins
+ */
+export const processPayout = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {paymentIds, chefId} = request.data as {paymentIds: string[]; chefId?: string};
+    
+    if (!paymentIds || !Array.isArray(paymentIds) || paymentIds.length === 0) {
+      throw new HttpsError("invalid-argument", "Payment IDs are required");
+    }
+
+    const targetChefId = chefId || auth.uid;
+    let processedCount = 0;
+    let totalAmount = 0;
+
+    for (const paymentId of paymentIds) {
+      const paymentDoc = await db.collection("payments").doc(paymentId).get();
+      
+      if (!paymentDoc.exists) {
+        logger.warn(`Payment ${paymentId} not found`);
+        continue;
+      }
+
+      const payment = paymentDoc.data() as PaymentData;
+      
+      // Verify chef ownership
+      if (payment.chefId !== targetChefId) {
+        logger.warn(`Payment ${paymentId} does not belong to chef ${targetChefId}`);
+        continue;
+      }
+
+      // Only process scheduled or pending payouts
+      if (payment.chefPayoutStatus !== "scheduled" && payment.chefPayoutStatus !== "pending_payout") {
+        logger.warn(`Payment ${paymentId} is not eligible for payout (status: ${payment.chefPayoutStatus})`);
+        continue;
+      }
+
+      if (payment.status !== "paid") {
+        logger.warn(`Payment ${paymentId} is not paid (status: ${payment.status})`);
+        continue;
+      }
+
+      await paymentDoc.ref.update({
+        chefPayoutStatus: "paid_out",
+        payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      processedCount++;
+      totalAmount += payment.chefPayoutAmount || 0;
+    }
+
+    logger.info(`Processed ${processedCount} payouts for chef ${targetChefId}, total: $${totalAmount}`);
+
+    return {
+      processedCount,
+      totalAmount,
+      message: `Processed ${processedCount} payout(s) totaling $${totalAmount.toFixed(2)}`,
+    };
+  } catch (error: any) {
+    logger.error("Process payout error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to process payout");
+  }
+});
+
+/**
+ * Scheduled function to automatically schedule eligible payouts
+ * Runs daily at 2 AM UTC
+ */
+export const autoSchedulePayouts = onSchedule(
+  {
+    schedule: "every day 02:00",
+    timeZone: "UTC",
+  },
+  async () => {
+    try {
+      logger.info("Starting automatic payout scheduling");
+
+      // Get all chefs with pending payouts
+      const paymentsQuery = await db
+        .collection("payments")
+        .where("status", "==", "paid")
+        .where("chefPayoutStatus", "==", "pending_payout")
+        .get();
+
+      const chefIds = new Set<string>();
+      paymentsQuery.docs.forEach((doc) => {
+        const payment = doc.data() as PaymentData;
+        if (payment.chefId) {
+          chefIds.add(payment.chefId);
+        }
+      });
+
+      logger.info(`Found ${chefIds.size} chefs with pending payouts`);
+
+      // Schedule payouts for each chef
+      for (const chefId of chefIds) {
+        try {
+          const chefPaymentsQuery = await db
+            .collection("payments")
+            .where("chefId", "==", chefId)
+            .where("status", "==", "paid")
+            .where("chefPayoutStatus", "==", "pending_payout")
+            .get();
+
+          const now = Date.now();
+          let scheduledCount = 0;
+
+          for (const paymentDoc of chefPaymentsQuery.docs) {
+            const payment = paymentDoc.data() as PaymentData;
+            
+            const sessionDoc = await db.collection("sessions").doc(payment.sessionId).get();
+            if (!sessionDoc.exists) continue;
+
+            const sessionData = sessionDoc.data() as SessionData;
+            const sessionEnd = sessionData.startDate.toMillis() + (sessionData.duration * 60 * 1000);
+            const hoursSinceEnd = (now - sessionEnd) / (1000 * 60 * 60);
+
+            if ((sessionData.status === "completed" || sessionEnd <= now) && hoursSinceEnd >= PAYOUT_DELAY_HOURS) {
+              const hasDispute = false; // TODO: Check disputes
+              
+              if (!hasDispute) {
+                await paymentDoc.ref.update({
+                  chefPayoutStatus: "scheduled",
+                  payoutScheduledAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+                scheduledCount++;
+              }
+            }
+          }
+
+          if (scheduledCount > 0) {
+            logger.info(`Scheduled ${scheduledCount} payouts for chef ${chefId}`);
+          }
+        } catch (error: any) {
+          logger.error(`Error scheduling payouts for chef ${chefId}`, error);
+        }
+      }
+
+      logger.info("Completed automatic payout scheduling");
+    } catch (error: any) {
+      logger.error("Auto schedule payouts error", error);
+    }
+  }
+);
+
+/**
+ * Create Stripe Connect account for a chef
+ */
+export const createStripeConnectAccount = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Check if chef already has a Connect account
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", auth.uid)
+      .limit(1)
+      .get();
+
+    if (chefProfileQuery.empty) {
+      throw new HttpsError("not-found", "Chef profile not found");
+    }
+
+    const chefProfile = chefProfileQuery.docs[0].data() as ChefProfileData;
+    
+    if (chefProfile.stripeConnectAccountId) {
+      return {
+        accountId: chefProfile.stripeConnectAccountId,
+        message: "Stripe Connect account already exists",
+      };
+    }
+
+    // Create Stripe Connect account (Express account type for simplicity)
+    const account = await getStripe().accounts.create({
+      type: "express",
+      country: "US", // TODO: Get from chef profile or user preference
+      email: (await admin.auth().getUser(auth.uid)).email || undefined,
+      capabilities: {
+        card_payments: {requested: true},
+        transfers: {requested: true},
+      },
+    });
+
+    // Store Connect account ID in chef profile
+    await chefProfileQuery.docs[0].ref.update({
+      stripeConnectAccountId: account.id,
+      stripeConnectAccountStatus: "pending",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`Created Stripe Connect account ${account.id} for chef ${auth.uid}`);
+
+    return {
+      accountId: account.id,
+      message: "Stripe Connect account created successfully",
+    };
+  } catch (error: any) {
+    logger.error("Create Stripe Connect account error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to create Stripe Connect account");
+  }
+});
+
+/**
+ * Create Stripe Connect onboarding link for chef
+ */
+export const createStripeConnectOnboardingLink = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Get chef profile with Connect account
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", auth.uid)
+      .limit(1)
+      .get();
+
+    if (chefProfileQuery.empty) {
+      throw new HttpsError("not-found", "Chef profile not found");
+    }
+
+    const chefProfile = chefProfileQuery.docs[0].data() as ChefProfileData;
+    
+    if (!chefProfile.stripeConnectAccountId) {
+      throw new HttpsError("failed-precondition", "Stripe Connect account not created. Please create account first.");
+    }
+
+    // Create account link for onboarding
+    const accountLink = await getStripe().accountLinks.create({
+      account: chefProfile.stripeConnectAccountId,
+      refresh_url: `${process.env.FRONTEND_URL || "https://chefhouse.app"}/chef/earnings?refresh=true`,
+      return_url: `${process.env.FRONTEND_URL || "https://chefhouse.app"}/chef/earnings?success=true`,
+      type: "account_onboarding",
+    });
+
+    logger.info(`Created onboarding link for chef ${auth.uid}, account ${chefProfile.stripeConnectAccountId}`);
+
+    return {
+      url: accountLink.url,
+      expiresAt: accountLink.expires_at,
+    };
+  } catch (error: any) {
+    logger.error("Create Stripe Connect onboarding link error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to create onboarding link");
+  }
+});
+
+/**
+ * Get Stripe Connect account status
+ */
+export const getStripeConnectAccountStatus = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    // Get chef profile
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", auth.uid)
+      .limit(1)
+      .get();
+
+    if (chefProfileQuery.empty) {
+      return {
+        hasAccount: false,
+        accountId: null,
+        status: null,
+        detailsSubmitted: false,
+        chargesEnabled: false,
+        payoutsEnabled: false,
+      };
+    }
+
+    const chefProfile = chefProfileQuery.docs[0].data() as ChefProfileData;
+    
+    if (!chefProfile.stripeConnectAccountId) {
+      return {
+        hasAccount: false,
+        accountId: null,
+        status: null,
+        detailsSubmitted: false,
+        chargesEnabled: false,
+        payoutsEnabled: false,
+      };
+    }
+
+    // Fetch account details from Stripe
+    const account = await getStripe().accounts.retrieve(chefProfile.stripeConnectAccountId);
+
+    // Update chef profile with current status
+    await chefProfileQuery.docs[0].ref.update({
+      stripeConnectAccountStatus: account.details_submitted ? "active" : "pending",
+      stripeConnectChargesEnabled: account.charges_enabled,
+      stripeConnectPayoutsEnabled: account.payouts_enabled,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {
+      hasAccount: true,
+      accountId: account.id,
+      status: account.details_submitted ? "active" : "pending",
+      detailsSubmitted: account.details_submitted,
+      chargesEnabled: account.charges_enabled,
+      payoutsEnabled: account.payouts_enabled,
+    };
+  } catch (error: any) {
+    logger.error("Get Stripe Connect account status error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get account status");
+  }
+});
+
+/**
+ * Process payout using Stripe Connect transfer
+ * Updated version that uses Stripe transfers instead of manual marking
+ */
+export const processPayoutWithStripe = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {paymentIds, chefId} = request.data as {paymentIds: string[]; chefId?: string};
+    
+    if (!paymentIds || !Array.isArray(paymentIds) || paymentIds.length === 0) {
+      throw new HttpsError("invalid-argument", "Payment IDs are required");
+    }
+
+    const targetChefId = chefId || auth.uid;
+
+    // Get chef's Stripe Connect account
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("userId", "==", targetChefId)
+      .limit(1)
+      .get();
+
+    if (chefProfileQuery.empty) {
+      throw new HttpsError("not-found", "Chef profile not found");
+    }
+
+    const chefProfile = chefProfileQuery.docs[0].data() as ChefProfileData;
+    
+    if (!chefProfile.stripeConnectAccountId) {
+      throw new HttpsError("failed-precondition", "Chef has not set up Stripe Connect account");
+    }
+
+    // Verify account is ready for payouts
+    const account = await getStripe().accounts.retrieve(chefProfile.stripeConnectAccountId);
+    if (!account.payouts_enabled) {
+      throw new HttpsError("failed-precondition", "Chef's Stripe account is not ready for payouts");
+    }
+
+    let processedCount = 0;
+    let totalAmount = 0;
+    const transferResults: Array<{paymentId: string; transferId?: string; error?: string}> = [];
+
+    for (const paymentId of paymentIds) {
+      try {
+        const paymentDoc = await db.collection("payments").doc(paymentId).get();
+        
+        if (!paymentDoc.exists) {
+          transferResults.push({paymentId, error: "Payment not found"});
+          continue;
+        }
+
+        const payment = paymentDoc.data() as PaymentData;
+        
+        // Verify chef ownership
+        if (payment.chefId !== targetChefId) {
+          transferResults.push({paymentId, error: "Payment does not belong to chef"});
+          continue;
+        }
+
+        // Only process scheduled or pending payouts
+        if (payment.chefPayoutStatus !== "scheduled" && payment.chefPayoutStatus !== "pending_payout") {
+          transferResults.push({paymentId, error: `Not eligible (status: ${payment.chefPayoutStatus})`});
+          continue;
+        }
+
+        if (payment.status !== "paid") {
+          transferResults.push({paymentId, error: `Payment not paid (status: ${payment.status})`});
+          continue;
+        }
+
+        const payoutAmount = payment.chefPayoutAmount || 0;
+        const currency = payment.amount?.currency || "USD";
+
+        // Convert to cents for Stripe
+        const amountInCents = Math.round(payoutAmount * 100);
+
+        if (amountInCents < 1) {
+          transferResults.push({paymentId, error: "Amount too small"});
+          continue;
+        }
+
+        // Create transfer to chef's Connect account
+        const transfer = await getStripe().transfers.create({
+          amount: amountInCents,
+          currency: currency.toLowerCase(),
+          destination: chefProfile.stripeConnectAccountId,
+          metadata: {
+            paymentId,
+            chefId: targetChefId,
+            sessionId: payment.sessionId,
+          },
+        });
+
+        // Update payment with transfer details
+        await paymentDoc.ref.update({
+          chefPayoutStatus: "paid_out",
+          payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
+          stripeTransferId: transfer.id,
+        });
+
+        processedCount++;
+        totalAmount += payoutAmount;
+        transferResults.push({paymentId, transferId: transfer.id});
+        
+        logger.info(`Transferred $${payoutAmount} to chef ${targetChefId} for payment ${paymentId}`);
+      } catch (error: any) {
+        logger.error(`Error processing payout for payment ${paymentId}`, error);
+        
+        // Mark payment as failed
+        const paymentDoc = await db.collection("payments").doc(paymentId).get();
+        if (paymentDoc.exists) {
+          await paymentDoc.ref.update({
+            chefPayoutStatus: "failed",
+            payoutFailureReason: error.message || "Transfer failed",
+          });
+        }
+
+        transferResults.push({paymentId, error: error.message || "Transfer failed"});
+      }
+    }
+
+    logger.info(`Processed ${processedCount}/${paymentIds.length} payouts for chef ${targetChefId}, total: $${totalAmount}`);
+
+    return {
+      processedCount,
+      totalAmount,
+      transferResults,
+      message: `Processed ${processedCount} payout(s) totaling $${totalAmount.toFixed(2)}`,
+    };
+  } catch (error: any) {
+    logger.error("Process payout with Stripe error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to process payout");
+  }
+});
+
+/**
+ * Scheduled function to automatically process scheduled payouts using Stripe
+ * Runs daily at 3 AM UTC (after autoSchedulePayouts)
+ */
+export const autoProcessPayouts = onSchedule(
+  {
+    schedule: "every day 03:00",
+    timeZone: "UTC",
+  },
+  async () => {
+    try {
+      logger.info("Starting automatic payout processing");
+
+      // Get all scheduled payouts
+      const paymentsQuery = await db
+        .collection("payments")
+        .where("status", "==", "paid")
+        .where("chefPayoutStatus", "==", "scheduled")
+        .get();
+
+      logger.info(`Found ${paymentsQuery.size} scheduled payouts`);
+
+      // Group by chef
+      const payoutsByChef = new Map<string, Array<{id: string; amount: number}>>();
+      
+      for (const paymentDoc of paymentsQuery.docs) {
+        const payment = paymentDoc.data() as PaymentData;
+        if (!payment.chefId) continue;
+
+        if (!payoutsByChef.has(payment.chefId)) {
+          payoutsByChef.set(payment.chefId, []);
+        }
+        
+        payoutsByChef.get(payment.chefId)!.push({
+          id: paymentDoc.id,
+          amount: payment.chefPayoutAmount || 0,
+        });
+      }
+
+      // Process payouts for each chef
+      for (const [chefId, payments] of payoutsByChef.entries()) {
+        try {
+          // Get chef's Connect account
+          const chefProfileQuery = await db
+            .collection("chefProfiles")
+            .where("userId", "==", chefId)
+            .limit(1)
+            .get();
+
+          if (chefProfileQuery.empty) {
+            logger.warn(`Chef profile not found for ${chefId}`);
+            continue;
+          }
+
+          const chefProfile = chefProfileQuery.docs[0].data() as ChefProfileData;
+          
+          if (!chefProfile.stripeConnectAccountId) {
+            logger.info(`Chef ${chefId} has no Stripe Connect account, skipping`);
+            continue;
+          }
+
+          // Verify account is ready
+          const account = await getStripe().accounts.retrieve(chefProfile.stripeConnectAccountId);
+          if (!account.payouts_enabled) {
+            logger.info(`Chef ${chefId} account not ready for payouts, skipping`);
+            continue;
+          }
+
+          // Calculate total amount
+          const totalAmount = payments.reduce((sum, p) => sum + p.amount, 0);
+          
+          // Check minimum threshold
+          if (totalAmount < MINIMUM_PAYOUT_THRESHOLD) {
+            logger.info(`Chef ${chefId} total ${totalAmount} below threshold ${MINIMUM_PAYOUT_THRESHOLD}, skipping`);
+            continue;
+          }
+
+          // Process all payments for this chef
+          const paymentIds = payments.map(p => p.id);
+          
+          // Use the processPayoutWithStripe logic inline
+          for (const paymentId of paymentIds) {
+            try {
+              const paymentDoc = await db.collection("payments").doc(paymentId).get();
+              if (!paymentDoc.exists) continue;
+
+              const payment = paymentDoc.data() as PaymentData;
+              const payoutAmount = payment.chefPayoutAmount || 0;
+              const currency = payment.amount?.currency || "USD";
+              const amountInCents = Math.round(payoutAmount * 100);
+
+              if (amountInCents < 1) continue;
+
+              const transfer = await getStripe().transfers.create({
+                amount: amountInCents,
+                currency: currency.toLowerCase(),
+                destination: chefProfile.stripeConnectAccountId,
+                metadata: {
+                  paymentId,
+                  chefId,
+                  sessionId: payment.sessionId,
+                },
+              });
+
+              await paymentDoc.ref.update({
+                chefPayoutStatus: "paid_out",
+                payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
+                stripeTransferId: transfer.id,
+              });
+
+              logger.info(`Auto-transferred $${payoutAmount} to chef ${chefId} for payment ${paymentId}`);
+            } catch (error: any) {
+              logger.error(`Error auto-processing payout ${paymentId}`, error);
+              
+              const paymentDoc = await db.collection("payments").doc(paymentId).get();
+              if (paymentDoc.exists) {
+                await paymentDoc.ref.update({
+                  chefPayoutStatus: "failed",
+                  payoutFailureReason: error.message || "Auto-transfer failed",
+                });
+              }
+            }
+          }
+        } catch (error: any) {
+          logger.error(`Error processing payouts for chef ${chefId}`, error);
+        }
+      }
+
+      logger.info("Completed automatic payout processing");
+    } catch (error: any) {
+      logger.error("Auto process payouts error", error);
+    }
+  }
+);
+
+/**
+ * Webhook handler for Stripe Connect events
+ */
+export const stripeConnectWebhook = onRequest(
+  {
+    cors: true,
+  },
+  async (req, res) => {
+    try {
+      const sig = req.headers["stripe-signature"] as string;
+      const webhookSecret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
+
+      if (!webhookSecret) {
+        logger.error("STRIPE_CONNECT_WEBHOOK_SECRET not set");
+        res.status(500).send("Webhook secret not configured");
+        return;
+      }
+
+      let event: Stripe.Event;
+
+      try {
+        // Try to construct event from raw body
+        const rawBody = JSON.stringify(req.body);
+        event = getStripe().webhooks.constructEvent(rawBody, sig, webhookSecret);
+      } catch (err: any) {
+        logger.warn("Webhook signature verification failed, trying to retrieve event from Stripe API");
+        
+        // Fallback: retrieve event from Stripe API
+        if (req.body?.id) {
+          event = await getStripe().events.retrieve(req.body.id);
+        } else {
+          throw new Error("Cannot verify webhook signature and no event ID provided");
+        }
+      }
+
+      logger.info(`Received Stripe Connect webhook: ${event.type}`);
+
+      // Handle different event types
+      const eventType = event.type as string;
+      
+      if (eventType === "account.updated") {
+        const account = event.data.object as Stripe.Account;
+        await handleAccountUpdated(account);
+      } else if (eventType === "transfer.created" || eventType === "transfer.paid") {
+        const transfer = event.data.object as Stripe.Transfer;
+        await handleTransferEvent(transfer, eventType);
+      } else if (eventType === "transfer.failed") {
+        const failedTransfer = event.data.object as Stripe.Transfer;
+        await handleTransferFailed(failedTransfer);
+      } else {
+        logger.info(`Unhandled event type: ${eventType}`);
+      }
+
+      res.json({received: true});
+    } catch (error: any) {
+      logger.error("Stripe Connect webhook error", error);
+      res.status(400).send(`Webhook Error: ${error.message}`);
+    }
+  }
+);
+
+/**
+ * Handle account.updated event
+ */
+async function handleAccountUpdated(account: Stripe.Account) {
+  try {
+    // Find chef profile by Connect account ID
+    const chefProfileQuery = await db
+      .collection("chefProfiles")
+      .where("stripeConnectAccountId", "==", account.id)
+      .limit(1)
+      .get();
+
+    if (chefProfileQuery.empty) {
+      logger.warn(`No chef profile found for Connect account ${account.id}`);
+      return;
+    }
+
+    await chefProfileQuery.docs[0].ref.update({
+      stripeConnectAccountStatus: account.details_submitted ? "active" : "pending",
+      stripeConnectChargesEnabled: account.charges_enabled,
+      stripeConnectPayoutsEnabled: account.payouts_enabled,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`Updated chef profile for Connect account ${account.id}`);
+  } catch (error: any) {
+    logger.error("Error handling account.updated", error);
+  }
+}
+
+/**
+ * Handle transfer events
+ */
+async function handleTransferEvent(transfer: Stripe.Transfer, eventType: string) {
+  try {
+    // Find payment by transfer metadata
+    if (!transfer.metadata?.paymentId) {
+      logger.warn(`Transfer ${transfer.id} has no paymentId in metadata`);
+      return;
+    }
+
+    const paymentDoc = await db.collection("payments").doc(transfer.metadata.paymentId).get();
+    if (!paymentDoc.exists) {
+      logger.warn(`Payment ${transfer.metadata.paymentId} not found for transfer ${transfer.id}`);
+      return;
+    }
+
+    if (eventType === "transfer.paid") {
+      await paymentDoc.ref.update({
+        chefPayoutStatus: "paid_out",
+        payoutPaidAt: admin.firestore.FieldValue.serverTimestamp(),
+        stripeTransferId: transfer.id,
+      });
+      logger.info(`Marked payment ${transfer.metadata.paymentId} as paid_out via webhook`);
+    }
+  } catch (error: any) {
+    logger.error("Error handling transfer event", error);
+  }
+}
+
+/**
+ * Handle transfer.failed event
+ */
+async function handleTransferFailed(transfer: Stripe.Transfer) {
+  try {
+    if (!transfer.metadata?.paymentId) {
+      logger.warn(`Failed transfer ${transfer.id} has no paymentId in metadata`);
+      return;
+    }
+
+    const paymentDoc = await db.collection("payments").doc(transfer.metadata.paymentId).get();
+    if (!paymentDoc.exists) {
+      logger.warn(`Payment ${transfer.metadata.paymentId} not found for failed transfer ${transfer.id}`);
+      return;
+    }
+
+    // Get failure reason from transfer reversal or failure code
+    const failureReason = (transfer as any).failure_message || 
+                         (transfer as any).failure_code || 
+                         "Transfer failed";
+
+    await paymentDoc.ref.update({
+      chefPayoutStatus: "failed",
+      payoutFailureReason: failureReason,
+      stripeTransferId: transfer.id,
+    });
+
+    logger.info(`Marked payment ${transfer.metadata.paymentId} as failed via webhook`);
+  } catch (error: any) {
+    logger.error("Error handling transfer.failed", error);
   }
 }

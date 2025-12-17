@@ -456,5 +456,6 @@ export default {
   session: sessionService,
   payment: paymentService,
   review: reviewService,
+  stripeConnect: stripeConnectService,
 }
 
