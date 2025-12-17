@@ -203,7 +203,8 @@ export default function SessionDetailPage() {
     enabled: !!id && !!auth.currentUser,
   })
 
-  const hasUserReviewed = sessionReviews?.some((review: any) => review.reviewerId === auth.currentUser?.uid) || false
+  const userReview = sessionReviews?.find((review: any) => review.reviewerId === auth.currentUser?.uid)
+  const hasUserReviewed = !!userReview
 
   // Check if user can review (session completed/ended, paid, attended, and hasn't reviewed yet)
   const canReview = isSessionCompleted && 
@@ -576,12 +577,6 @@ export default function SessionDetailPage() {
                         <CheckCircle2 className="h-8 w-8 text-gray-400 mx-auto mb-2" />
                         <p className="text-sm font-medium text-gray-900 mb-1">Session Completed</p>
                         <p className="text-xs text-gray-600 mb-4">This session has ended</p>
-                        {hasUserReviewed && (
-                          <div className="bg-green-50 border border-green-200 rounded-lg p-3 mt-2">
-                            <p className="text-sm font-medium text-green-900">Review Submitted</p>
-                            <p className="text-xs text-green-700 mt-1">Thank you for your feedback!</p>
-                          </div>
-                        )}
                       </div>
                     ) : (
                       <div className="flex flex-col gap-3">
@@ -863,8 +858,96 @@ export default function SessionDetailPage() {
           </motion.div>
         )}
 
-        {/* Review Prompt (if session completed but review form not shown) */}
-        {!showReviewForm && canReview && (
+        {/* User's Review (if already submitted) */}
+        {hasUserReviewed && userReview && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="bg-white rounded-xl shadow-sm p-8 mb-6"
+          >
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-2xl font-heading font-bold text-gray-900 flex items-center gap-2">
+                <Star className="h-6 w-6 text-primary-500" />
+                Your Review
+              </h2>
+              <div className="bg-green-50 border border-green-200 rounded-lg px-3 py-1">
+                <p className="text-sm font-medium text-green-900">Submitted</p>
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              {/* Rating */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Overall Rating
+                </label>
+                <div className="flex gap-1">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <Star
+                      key={star}
+                      className={`h-6 w-6 ${
+                        star <= userReview.rating
+                          ? 'fill-primary-500 text-primary-500'
+                          : 'text-gray-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* What Stood Out */}
+              {userReview.whatStoodOut && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    What stood out?
+                  </label>
+                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4">
+                    {userReview.whatStoodOut}
+                  </p>
+                </div>
+              )}
+
+              {/* As Described */}
+              {userReview.asDescribed && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Was it as described?
+                  </label>
+                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4">
+                    {userReview.asDescribed}
+                  </p>
+                </div>
+              )}
+
+              {/* Would Attend Again */}
+              {userReview.wouldAttendAgain && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Would you attend again?
+                  </label>
+                  <p className="text-gray-700 bg-gray-50 rounded-lg p-4">
+                    {userReview.wouldAttendAgain}
+                  </p>
+                </div>
+              )}
+
+              {/* Review Date */}
+              {userReview.createdAt && (
+                <div className="pt-4 border-t border-gray-200">
+                  <p className="text-xs text-gray-500">
+                    Reviewed on {userReview.createdAt?.seconds 
+                      ? new Date(userReview.createdAt.seconds * 1000).toLocaleDateString()
+                      : 'Recently'}
+                  </p>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+
+        {/* Review Prompt (if session completed but review form not shown and not reviewed) */}
+        {!showReviewForm && canReview && !hasUserReviewed && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
