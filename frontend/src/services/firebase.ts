@@ -249,6 +249,22 @@ export const storageService = {
     const path = `posts/${postId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
     return storageService.uploadFile(path, file)
   },
+
+  // Upload venue image
+  uploadVenueImage: async (venueId: string, file: File): Promise<string> => {
+    // Validate file type
+    if (!file.type.startsWith('image/')) {
+      throw new Error('File must be an image')
+    }
+    
+    // Validate file size (max 10MB)
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('Image size must be less than 10MB')
+    }
+    
+    const path = `venues/${venueId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
+    return storageService.uploadFile(path, file)
+  },
 }
 
 // Session Service
@@ -600,6 +616,49 @@ const adminService = {
     const getVenuesFn = httpsCallable(functions, 'adminGetVenues')
     const result = await getVenuesFn(params || {})
     return result.data as any[]
+  },
+  createVenue: async (params: {
+    name: string
+    type?: 'restaurant' | 'private_venue' | 'event_space' | 'cooking_studio' | 'other'
+    address: {
+      street?: string
+      city: string
+      state?: string
+      country: string
+      zipCode?: string
+    }
+    location?: { lat: number; lng: number }
+    capacity?: number
+    amenities?: string[]
+    description?: string
+    images?: string[]
+    defaultVenueShare?: number
+  }) => {
+    const createVenueFn = httpsCallable(functions, 'createVenue')
+    const result = await createVenueFn(params)
+    return result.data as { success: boolean; venueId: string; message: string }
+  },
+  updateVenue: async (params: {
+    venueId: string
+    name?: string
+    type?: 'restaurant' | 'private_venue' | 'event_space' | 'cooking_studio' | 'other'
+    address?: {
+      street?: string
+      city?: string
+      state?: string
+      country?: string
+      zipCode?: string
+    }
+    location?: { lat: number; lng: number }
+    capacity?: number
+    amenities?: string[]
+    description?: string
+    images?: string[]
+    defaultVenueShare?: number
+  }) => {
+    const updateVenueFn = httpsCallable(functions, 'updateVenue')
+    const result = await updateVenueFn(params)
+    return result.data as { success: boolean; message: string }
   },
   getFailedNotifications: async (params?: {limit?: number}) => {
     const getFailedNotificationsFn = httpsCallable(functions, 'adminGetFailedNotifications')

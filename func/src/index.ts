@@ -1062,24 +1062,28 @@ export const createVenue = onCall(async (request) => {
       throw new HttpsError("invalid-argument", "Venue name, address (city, country) are required");
     }
 
+    // Explicitly remove location from data - UI doesn't have location field
+    delete (data as any).location;
+
     const now = admin.firestore.Timestamp.now();
     const venueId = db.collection("venues").doc().id;
 
-    const venueData: VenueData = {
+    // Build address object, only including defined fields
+    const address: any = {
+      city: data.address.city,
+      country: data.address.country,
+    };
+    if (data.address.street) address.street = data.address.street;
+    if (data.address.state) address.state = data.address.state;
+    if (data.address.zipCode) address.zipCode = data.address.zipCode;
+
+    // Build venue data object - DO NOT include location at all since UI doesn't have it
+    const venueData: any = {
       name: data.name,
       type: data.type || "restaurant",
-      address: {
-        street: data.address.street,
-        city: data.address.city,
-        state: data.address.state,
-        country: data.address.country,
-        zipCode: data.address.zipCode,
-      },
-      location: data.location,
+      address,
       capacity: data.capacity || 20,
       amenities: data.amenities || [],
-      description: data.description,
-      images: data.images || [],
       status: "approved", // Admin-created venues are approved by default
       defaultVenueShare: data.defaultVenueShare || 15, // Default 15% of revenue after platform fee
       createdAt: now,
@@ -1087,7 +1091,49 @@ export const createVenue = onCall(async (request) => {
       updatedAt: now,
     };
 
-    await db.collection("venues").doc(venueId).set(venueData);
+    // DO NOT add location - it's not in the UI form
+    // Location can be added later via update if needed
+    // Only add description if it's a non-empty string
+    if (data.description && typeof data.description === 'string' && data.description.trim().length > 0) {
+      venueData.description = data.description.trim();
+    }
+    // Only add images if array exists and has items
+    if (data.images && Array.isArray(data.images) && data.images.length > 0) {
+      venueData.images = data.images.filter((img: any) => img && typeof img === 'string');
+    }
+
+    // Final safety check: remove any undefined values that might have slipped through
+    const finalVenueData: any = {};
+    Object.keys(venueData).forEach((key) => {
+      // NEVER include location - UI doesn't have location field
+      if (key === 'location') {
+        return; // Skip location completely
+      }
+      
+      const value = venueData[key];
+      if (value !== undefined && value !== null) {
+        // Handle nested objects (like address)
+        if (typeof value === 'object' && !Array.isArray(value) && !(value instanceof admin.firestore.Timestamp)) {
+          const cleanNested: any = {};
+          Object.keys(value).forEach((nestedKey) => {
+            const nestedValue = value[nestedKey];
+            if (nestedValue !== undefined && nestedValue !== null) {
+              cleanNested[nestedKey] = nestedValue;
+            }
+          });
+          if (Object.keys(cleanNested).length > 0) {
+            finalVenueData[key] = cleanNested;
+          }
+        } else {
+          finalVenueData[key] = value;
+        }
+      }
+    });
+
+    // Final safety: explicitly remove location if it somehow got in
+    delete finalVenueData.location;
+
+    await db.collection("venues").doc(venueId).set(finalVenueData);
 
     return {
       success: true,
@@ -1113,7 +1159,7 @@ export const updateVenue = onCall(async (request) => {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    // TODO: Add admin check in production
+    await requireAdmin(auth.uid);
 
     const {venueId, ...updateData} = request.data as {venueId: string} & Partial<VenueData>;
     if (!venueId) {
@@ -1129,10 +1175,31 @@ export const updateVenue = onCall(async (request) => {
     // Don't allow updating status directly (use suspendVenue)
     const {status, ...allowedUpdates} = updateData;
 
-    await venueDoc.ref.update({
-      ...allowedUpdates,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    // Remove undefined values from allowedUpdates
+    const cleanUpdates: any = {};
+    Object.keys(allowedUpdates).forEach((key) => {
+      const value = (allowedUpdates as any)[key];
+      if (value !== undefined) {
+        // Handle nested address object
+        if (key === 'address' && typeof value === 'object') {
+          const cleanAddress: any = {};
+          Object.keys(value).forEach((addrKey) => {
+            if (value[addrKey] !== undefined) {
+              cleanAddress[addrKey] = value[addrKey];
+            }
+          });
+          if (Object.keys(cleanAddress).length > 0) {
+            cleanUpdates.address = cleanAddress;
+          }
+        } else {
+          cleanUpdates[key] = value;
+        }
+      }
     });
+
+    cleanUpdates.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+
+    await venueDoc.ref.update(cleanUpdates);
 
     return {
       success: true,
