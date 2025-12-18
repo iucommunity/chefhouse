@@ -15,7 +15,6 @@ import JoinedSessionsPage from './pages/JoinedSessionsPage'
 import PaymentSuccessPage from './pages/PaymentSuccessPage'
 import ChefEarningsPage from './pages/ChefEarningsPage'
 import FanProfileSetupPage from './pages/FanProfileSetupPage'
-import AdminDashboardPage from './pages/admin/AdminDashboardPage'
 import RoleSelectionPage from './pages/auth/RoleSelectionPage'
 import AuthChoicePage from './pages/auth/AuthChoicePage'
 import ChefSignupPage from './pages/auth/ChefSignupPage'
@@ -44,7 +43,6 @@ function App() {
           <Route path="chef/session/create" element={<SessionCreatePage />} />
           <Route path="chef/session/edit" element={<SessionCreatePage />} />
           <Route path="session/:id" element={<SessionDetailPage />} />
-          <Route path="admin" element={<AdminDashboardPage />} />
         </Route>
         {/* Authentication Routes */}
         <Route path="/auth/role" element={<RoleSelectionPage />} />

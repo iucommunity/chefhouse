@@ -53,7 +53,7 @@ setGlobalOptions({
 interface UserData {
   email: string;
   emailVerified: boolean;
-  role: "chef" | "fan" | "restaurant_admin" | "admin";
+  role: "chef" | "fan" | "restaurant_admin";
   status: "active" | "suspended" | "deleted";
   createdAt: admin.firestore.Timestamp;
   updatedAt: admin.firestore.Timestamp;
@@ -88,6 +88,10 @@ interface SessionData {
       lng: number;
     };
   };
+  // Venue Association
+  venueId?: string; // Optional venue ID if session is hosted at a venue
+  isVenueHosted?: boolean; // true if venue is primary host (venue can create sessions)
+  venueShare?: number; // Percentage of revenue after platform fee (0-100), overrides venue default
   // Capacity
   maxGuests: number;
   minGuests?: number;
@@ -169,6 +173,57 @@ interface FanProfileData {
   bio?: string; // Max 200 characters
   // Metadata
   profileCompleted: boolean; // Has user filled out all recommended fields
+  createdAt: admin.firestore.Timestamp;
+  updatedAt: admin.firestore.Timestamp;
+}
+
+interface VenueData {
+  venueId: string;
+  // Identity
+  venueName: string;
+  venueType: "restaurant" | "private_venue" | "event_space" | "cooking_studio" | "other";
+  // Location
+  address: {
+    street?: string;
+    city: string;
+    state?: string;
+    country: string;
+    zipCode?: string;
+    coordinates?: {
+      lat: number;
+      lng: number;
+    };
+  };
+  // Capacity & Facilities
+  capacity: number; // Maximum guests
+  amenities: string[]; // e.g., ["Full Kitchen", "Outdoor Space", "Parking", "WiFi"]
+  // Operating Details
+  operatingHours?: {
+    [key: string]: { // Day of week: "monday", "tuesday", etc.
+      open: string; // "09:00"
+      close: string; // "22:00"
+      closed?: boolean;
+    };
+  };
+  // Contact
+  contactPerson: {
+    name: string;
+    email: string;
+    phone?: string;
+  };
+  // Ownership
+  ownerId: string; // User ID of venue owner/admin
+  // Approval Status
+  status: "pending" | "approved" | "rejected" | "suspended";
+  approvedAt?: admin.firestore.Timestamp;
+  approvedBy?: string; // Admin user ID who approved
+  rejectionReason?: string;
+  // Revenue Split (default, can be overridden per session)
+  defaultVenueShare?: number; // Percentage (0-100), e.g., 20 = 20% of revenue after platform fee
+  // Metadata
+  description?: string;
+  imageUrl?: string;
+  website?: string;
   createdAt: admin.firestore.Timestamp;
   updatedAt: admin.firestore.Timestamp;
 }
@@ -1000,6 +1055,304 @@ export const checkFanProfileComplete = onCall(async (request) => {
 });
 
 // ============================================================================
+// VENUE FUNCTIONS
+// ============================================================================
+
+/**
+ * Create a new venue profile
+ */
+export const createVenue = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const data = request.data as Partial<VenueData>;
+    if (!data.venueName || !data.address?.city || !data.address?.country || !data.contactPerson?.name || !data.contactPerson?.email) {
+      throw new HttpsError("invalid-argument", "Venue name, address (city, country), and contact person (name, email) are required");
+    }
+
+    // Verify user exists
+    const userDoc = await db.collection("users").doc(auth.uid).get();
+    if (!userDoc.exists) {
+      throw new HttpsError("not-found", "User not found");
+    }
+
+    const now = admin.firestore.Timestamp.now();
+    const venueId = db.collection("venues").doc().id;
+
+    const venueData: VenueData = {
+      venueId,
+      venueName: data.venueName,
+      venueType: data.venueType || "restaurant",
+      address: {
+        street: data.address.street,
+        city: data.address.city,
+        state: data.address.state,
+        country: data.address.country,
+        zipCode: data.address.zipCode,
+        coordinates: data.address.coordinates,
+      },
+      capacity: data.capacity || 20,
+      amenities: data.amenities || [],
+      operatingHours: data.operatingHours,
+      contactPerson: {
+        name: data.contactPerson.name,
+        email: data.contactPerson.email,
+        phone: data.contactPerson.phone,
+      },
+      ownerId: auth.uid,
+      status: "pending", // Requires approval
+      defaultVenueShare: data.defaultVenueShare || 20, // Default 20% of revenue after platform fee
+      description: data.description,
+      imageUrl: data.imageUrl,
+      website: data.website,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await db.collection("venues").doc(venueId).set(venueData);
+
+    return {
+      success: true,
+      venueId,
+      message: "Venue profile created successfully. Awaiting approval.",
+    };
+  } catch (error: any) {
+    logger.error("Create venue error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to create venue");
+  }
+});
+
+/**
+ * Update venue profile
+ */
+export const updateVenue = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {venueId, ...updateData} = request.data as {venueId: string} & Partial<VenueData>;
+    if (!venueId) {
+      throw new HttpsError("invalid-argument", "Venue ID is required");
+    }
+
+    // Verify venue exists and user is owner
+    const venueDoc = await db.collection("venues").doc(venueId).get();
+    if (!venueDoc.exists) {
+      throw new HttpsError("not-found", "Venue not found");
+    }
+
+    const venueData = venueDoc.data() as VenueData;
+    if (venueData.ownerId !== auth.uid) {
+      throw new HttpsError("permission-denied", "Only venue owner can update venue");
+    }
+
+    // Don't allow updating status directly (use approveVenue/rejectVenue)
+    const {status, approvedAt, approvedBy, rejectionReason, ...allowedUpdates} = updateData;
+
+    await venueDoc.ref.update({
+      ...allowedUpdates,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {
+      success: true,
+      message: "Venue updated successfully",
+    };
+  } catch (error: any) {
+    logger.error("Update venue error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to update venue");
+  }
+});
+
+/**
+ * Get venue by ID
+ */
+export const getVenue = onCall(async (request) => {
+  try {
+    const {venueId} = request.data as {venueId: string};
+    if (!venueId) {
+      throw new HttpsError("invalid-argument", "Venue ID is required");
+    }
+
+    const venueDoc = await db.collection("venues").doc(venueId).get();
+    if (!venueDoc.exists) {
+      throw new HttpsError("not-found", "Venue not found");
+    }
+
+    const venueData = venueDoc.data() as VenueData;
+    
+    // Only show approved venues to non-owners, or if user is owner
+    const {auth} = request;
+    const isOwner = auth?.uid === venueData.ownerId;
+    
+    if (!isOwner && venueData.status !== "approved") {
+      throw new HttpsError("permission-denied", "Venue not available");
+    }
+
+    return {
+      id: venueDoc.id,
+      ...venueData,
+      createdAt: venueData.createdAt?.seconds ? {seconds: venueData.createdAt.seconds, nanoseconds: venueData.createdAt.nanoseconds} : venueData.createdAt,
+      updatedAt: venueData.updatedAt?.seconds ? {seconds: venueData.updatedAt.seconds, nanoseconds: venueData.updatedAt.nanoseconds} : venueData.updatedAt,
+      approvedAt: venueData.approvedAt?.seconds ? {seconds: venueData.approvedAt.seconds, nanoseconds: venueData.approvedAt.nanoseconds} : venueData.approvedAt,
+    };
+  } catch (error: any) {
+    logger.error("Get venue error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get venue");
+  }
+});
+
+/**
+ * Get all approved venues (for session creation dropdown)
+ */
+export const getVenues = onCall(async (request) => {
+  try {
+    const {city, country} = request.data as {city?: string; country?: string};
+
+    let query = db.collection("venues").where("status", "==", "approved");
+
+    // Optional location filtering
+    if (city) {
+      query = query.where("address.city", "==", city);
+    }
+    if (country) {
+      query = query.where("address.country", "==", country);
+    }
+
+    const venuesSnapshot = await query.get();
+    const venues = venuesSnapshot.docs.map((doc) => {
+      const data = doc.data() as VenueData;
+      return {
+        id: doc.id,
+        venueName: data.venueName,
+        venueType: data.venueType,
+        address: data.address,
+        capacity: data.capacity,
+        amenities: data.amenities,
+        defaultVenueShare: data.defaultVenueShare,
+        imageUrl: data.imageUrl,
+      };
+    });
+
+    return venues;
+  } catch (error: any) {
+    logger.error("Get venues error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get venues");
+  }
+});
+
+/**
+ * Approve venue (admin function - can be called by platform admin)
+ */
+export const approveVenue = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {venueId} = request.data as {venueId: string};
+    if (!venueId) {
+      throw new HttpsError("invalid-argument", "Venue ID is required");
+    }
+
+    // TODO: Add admin check here (for now, allow any authenticated user for testing)
+    // In production, check if user has admin role
+    // const userDoc = await db.collection("users").doc(auth.uid).get();
+    // const userData = userDoc.data() as UserData;
+    // if (userData.role !== "admin") {
+    //   throw new HttpsError("permission-denied", "Only admins can approve venues");
+    // }
+
+    const venueDoc = await db.collection("venues").doc(venueId).get();
+    if (!venueDoc.exists) {
+      throw new HttpsError("not-found", "Venue not found");
+    }
+
+    const venueData = venueDoc.data() as VenueData;
+    if (venueData.status === "approved") {
+      return {success: true, message: "Venue already approved"};
+    }
+
+    await venueDoc.ref.update({
+      status: "approved",
+      approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+      approvedBy: auth.uid,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {
+      success: true,
+      message: "Venue approved successfully",
+    };
+  } catch (error: any) {
+    logger.error("Approve venue error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to approve venue");
+  }
+});
+
+/**
+ * Reject venue (admin function)
+ */
+export const rejectVenue = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {venueId, reason} = request.data as {venueId: string; reason?: string};
+    if (!venueId) {
+      throw new HttpsError("invalid-argument", "Venue ID is required");
+    }
+
+    // TODO: Add admin check here
+
+    const venueDoc = await db.collection("venues").doc(venueId).get();
+    if (!venueDoc.exists) {
+      throw new HttpsError("not-found", "Venue not found");
+    }
+
+    await venueDoc.ref.update({
+      status: "rejected",
+      rejectionReason: reason || "Venue application rejected",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {
+      success: true,
+      message: "Venue rejected",
+    };
+  } catch (error: any) {
+    logger.error("Reject venue error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to reject venue");
+  }
+});
+
+// ============================================================================
 // SESSION FUNCTIONS
 // ============================================================================
 
@@ -1052,6 +1405,10 @@ interface SessionData {
       lng: number;
     };
   };
+  // Venue Association
+  venueId?: string; // Optional venue ID if session is hosted at a venue
+  isVenueHosted?: boolean; // true if venue is primary host (venue can create sessions)
+  venueShare?: number; // Percentage of revenue after platform fee (0-100), overrides venue default
   // Capacity
   maxGuests: number;
   minGuests?: number;
@@ -2165,6 +2522,13 @@ interface PaymentData {
   payoutFailureReason?: string;
   stripeConnectAccountId?: string;
   stripeTransferId?: string;
+  // Venue fields
+  venueId?: string; // Venue associated with this payment
+  venuePayoutStatus?: "pending_payout" | "scheduled" | "paid_out" | "failed";
+  venuePayoutAmount?: number; // Venue's share of revenue
+  venuePayoutScheduledAt?: admin.firestore.Timestamp;
+  venuePayoutPaidAt?: admin.firestore.Timestamp;
+  venuePayoutFailureReason?: string;
 }
 
 interface NotificationData {
@@ -2649,6 +3013,13 @@ interface PaymentData {
   payoutFailureReason?: string;
   stripeConnectAccountId?: string;
   stripeTransferId?: string;
+  // Venue fields
+  venueId?: string; // Venue associated with this payment
+  venuePayoutStatus?: "pending_payout" | "scheduled" | "paid_out" | "failed";
+  venuePayoutAmount?: number; // Venue's share of revenue
+  venuePayoutScheduledAt?: admin.firestore.Timestamp;
+  venuePayoutPaidAt?: admin.firestore.Timestamp;
+  venuePayoutFailureReason?: string;
 }
 
 /**
@@ -2740,6 +3111,28 @@ export const createCheckoutSession = onCall(async (request) => {
       ? chefProfileDoc.data()?.fullName || "Chef"
       : "Chef";
 
+    // Calculate revenue splits if venue is involved
+    let chefPayoutAmount = basePrice - platformFee;
+    let venuePayoutAmount = 0;
+    let venueId: string | undefined;
+
+    if (sessionData.venueId) {
+      // Get venue to determine share
+      const venueDoc = await db.collection("venues").doc(sessionData.venueId).get();
+      if (venueDoc.exists) {
+        const venueData = venueDoc.data() as VenueData;
+        if (venueData.status === "approved") {
+          venueId = sessionData.venueId;
+          // Use session-specific venueShare if provided, otherwise use venue default
+          const venueSharePercentage = sessionData.venueShare ?? venueData.defaultVenueShare ?? 20;
+          // Venue gets percentage of revenue after platform fee
+          venuePayoutAmount = Math.round((basePrice - platformFee) * (venueSharePercentage / 100) * 100) / 100;
+          // Chef gets the remainder
+          chefPayoutAmount = Math.round((basePrice - platformFee - venuePayoutAmount) * 100) / 100;
+        }
+      }
+    }
+
     // Create payment record first
     const paymentData: Omit<PaymentData, "createdAt"> = {
       payerId: auth.uid,
@@ -2754,7 +3147,10 @@ export const createCheckoutSession = onCall(async (request) => {
       },
       status: "created",
       chefPayoutStatus: "pending_payout",
-      chefPayoutAmount: basePrice - platformFee,
+      chefPayoutAmount,
+      venueId,
+      venuePayoutStatus: venueId && venuePayoutAmount > 0 ? "pending_payout" : undefined,
+      venuePayoutAmount: venueId && venuePayoutAmount > 0 ? venuePayoutAmount : undefined,
     };
 
     const paymentRef = db.collection("payments").doc();
@@ -5240,626 +5636,3 @@ async function handleTransferReversed(transfer: Stripe.Transfer) {
     logger.error("Error handling transfer.reversed", error);
   }
 }
-
-// ============================================================================
-// ADMIN & MODERATION FUNCTIONS
-// ============================================================================
-
-/**
- * Helper function to check if user is admin
- */
-async function checkAdminAccess(userId: string): Promise<boolean> {
-  try {
-    const userDoc = await db.collection("users").doc(userId).get();
-    if (!userDoc.exists) {
-      return false;
-    }
-    const userData = userDoc.data() as UserData;
-    return userData.role === "admin" && userData.status === "active";
-  } catch (error) {
-    logger.error("Error checking admin access", error);
-    return false;
-  }
-}
-
-/**
- * Get all users (admin only)
- */
-export const adminGetUsers = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { role, status, limit = 50, startAfter } = request.data || {};
-    
-    let query: admin.firestore.Query = db.collection("users");
-    
-    if (role) {
-      query = query.where("role", "==", role);
-    }
-    if (status) {
-      query = query.where("status", "==", status);
-    }
-    
-    query = query.orderBy("createdAt", "desc").limit(limit);
-    
-    if (startAfter) {
-      const startAfterDoc = await db.collection("users").doc(startAfter).get();
-      if (startAfterDoc.exists) {
-        query = query.startAfter(startAfterDoc);
-      }
-    }
-
-    const snapshot = await query.get();
-    const users = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      email: doc.data().email,
-      role: doc.data().role,
-      status: doc.data().status,
-      emailVerified: doc.data().emailVerified,
-      createdAt: doc.data().createdAt,
-      lastLoginAt: doc.data().lastLoginAt,
-    }));
-
-    return { users, hasMore: snapshot.docs.length === limit };
-  } catch (error: any) {
-    logger.error("Error getting users", error);
-    throw new HttpsError("internal", "Failed to get users");
-  }
-});
-
-/**
- * Suspend or warn a user (admin only)
- */
-export const adminUpdateUserStatus = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { targetUserId, status, reason } = request.data;
-    
-    if (!targetUserId || !status) {
-      throw new HttpsError("invalid-argument", "targetUserId and status are required");
-    }
-
-    if (!["active", "suspended", "deleted"].includes(status)) {
-      throw new HttpsError("invalid-argument", "Invalid status");
-    }
-
-    await db.collection("users").doc(targetUserId).update({
-      status,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // Log admin action
-    await db.collection("adminActions").add({
-      adminId: userId,
-      action: "update_user_status",
-      targetUserId,
-      status,
-      reason: reason || "",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    return { success: true, message: `User status updated to ${status}` };
-  } catch (error: any) {
-    logger.error("Error updating user status", error);
-    throw new HttpsError("internal", error.message || "Failed to update user status");
-  }
-});
-
-/**
- * Get all sessions (admin only)
- */
-export const adminGetSessions = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { status, chefId, limit = 50, startAfter } = request.data || {};
-    
-    let query: admin.firestore.Query = db.collection("sessions");
-    
-    if (status) {
-      query = query.where("status", "==", status);
-    }
-    if (chefId) {
-      query = query.where("chefId", "==", chefId);
-    }
-    
-    query = query.orderBy("createdAt", "desc").limit(limit);
-    
-    if (startAfter) {
-      const startAfterDoc = await db.collection("sessions").doc(startAfter).get();
-      if (startAfterDoc.exists) {
-        query = query.startAfter(startAfterDoc);
-      }
-    }
-
-    const snapshot = await query.get();
-    const sessions = snapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        ...data,
-      };
-    });
-
-    return { sessions, hasMore: snapshot.docs.length === limit };
-  } catch (error: any) {
-    logger.error("Error getting sessions", error);
-    throw new HttpsError("internal", "Failed to get sessions");
-  }
-});
-
-/**
- * Cancel a session (admin only - emergency)
- */
-export const adminCancelSession = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { sessionId, reason } = request.data;
-    
-    if (!sessionId) {
-      throw new HttpsError("invalid-argument", "sessionId is required");
-    }
-
-    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
-    if (!sessionDoc.exists) {
-      throw new HttpsError("not-found", "Session not found");
-    }
-    
-    // Update session status
-    await sessionDoc.ref.update({
-      status: "canceled",
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // Get all attendees
-    const attendeesSnapshot = await db
-      .collection("sessionAttendees")
-      .where("sessionId", "==", sessionId)
-      .where("status", "==", "confirmed")
-      .get();
-
-    // Process refunds for paid attendees
-    for (const attendeeDoc of attendeesSnapshot.docs) {
-      const attendeeData = attendeeDoc.data();
-      if (attendeeData.paymentId) {
-        // Trigger refund (use existing processRefund function logic)
-        const paymentDoc = await db.collection("payments").doc(attendeeData.paymentId).get();
-        if (paymentDoc.exists) {
-          const paymentData = paymentDoc.data();
-          if (paymentData?.status === "paid") {
-            // Mark for refund processing
-            await paymentDoc.ref.update({
-              status: "refunded",
-              refundReason: `Admin cancellation: ${reason || "Emergency cancellation"}`,
-              refundedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-          }
-        }
-      }
-    }
-
-    // Log admin action
-    await db.collection("adminActions").add({
-      adminId: userId,
-      action: "cancel_session",
-      sessionId,
-      reason: reason || "",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    return { success: true, message: "Session canceled and refunds processed" };
-  } catch (error: any) {
-    logger.error("Error canceling session", error);
-    throw new HttpsError("internal", error.message || "Failed to cancel session");
-  }
-});
-
-/**
- * Get all payments (admin only)
- */
-export const adminGetPayments = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { status, chefId, payerId, limit = 50, startAfter } = request.data || {};
-    
-    let query: admin.firestore.Query = db.collection("payments");
-    
-    if (status) {
-      query = query.where("status", "==", status);
-    }
-    if (chefId) {
-      query = query.where("chefId", "==", chefId);
-    }
-    if (payerId) {
-      query = query.where("payerId", "==", payerId);
-    }
-    
-    query = query.orderBy("createdAt", "desc").limit(limit);
-    
-    if (startAfter) {
-      const startAfterDoc = await db.collection("payments").doc(startAfter).get();
-      if (startAfterDoc.exists) {
-        query = query.startAfter(startAfterDoc);
-      }
-    }
-
-    const snapshot = await query.get();
-    const payments = snapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        ...data,
-      };
-    });
-
-    return { payments, hasMore: snapshot.docs.length === limit };
-  } catch (error: any) {
-    logger.error("Error getting payments", error);
-    throw new HttpsError("internal", "Failed to get payments");
-  }
-});
-
-/**
- * Trigger refund (admin only)
- */
-export const adminTriggerRefund = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { paymentId, reason } = request.data;
-    
-    if (!paymentId) {
-      throw new HttpsError("invalid-argument", "paymentId is required");
-    }
-
-    // Get payment
-    const paymentDoc = await db.collection("payments").doc(paymentId).get();
-    if (!paymentDoc.exists) {
-      throw new HttpsError("not-found", "Payment not found");
-    }
-
-    const paymentData = paymentDoc.data() as PaymentData;
-
-    if (paymentData.status !== "paid") {
-      throw new HttpsError("failed-precondition", "Only paid payments can be refunded");
-    }
-
-    if (!paymentData.stripePaymentIntentId) {
-      throw new HttpsError("failed-precondition", "Payment intent not found");
-    }
-
-    // Process refund via Stripe (admin bypasses cancellation policy)
-    const refund = await getStripe().refunds.create({
-      payment_intent: paymentData.stripePaymentIntentId,
-      reason: "requested_by_customer",
-    });
-
-    // Update payment status
-    await paymentDoc.ref.update({
-      status: "refunded",
-      refundedAt: admin.firestore.FieldValue.serverTimestamp(),
-      stripeRefundId: refund.id,
-      refundReason: reason || "Admin-initiated refund",
-    });
-
-    // Update attendance - release seat
-    const attendanceDoc = await db
-      .collection("sessionAttendees")
-      .doc(paymentData.attendanceId)
-      .get();
-    if (attendanceDoc.exists) {
-      await attendanceDoc.ref.update({
-        status: "canceled",
-        canceledAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // Decrement session capacity
-      await db
-        .collection("sessions")
-        .doc(paymentData.sessionId)
-        .update({
-          currentAttendees: admin.firestore.FieldValue.increment(-1),
-        });
-    }
-
-    // Log admin action
-    await db.collection("adminActions").add({
-      adminId: userId,
-      action: "trigger_refund",
-      paymentId,
-      reason: reason || "",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    logger.info(`Admin refund processed for payment ${paymentId}`);
-    return { success: true, refundId: refund.id };
-  } catch (error: any) {
-    logger.error("Error triggering refund", error);
-    if (error instanceof HttpsError) {
-      throw error;
-    }
-    if (error.type === "StripeInvalidRequestError") {
-      throw new HttpsError("invalid-argument", error.message || "Invalid refund request");
-    }
-    throw new HttpsError("internal", error.message || "Failed to trigger refund");
-  }
-});
-
-/**
- * Hold or release payout (admin only)
- */
-export const adminHoldPayout = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { paymentId, hold, reason } = request.data;
-    
-    if (!paymentId || typeof hold !== "boolean") {
-      throw new HttpsError("invalid-argument", "paymentId and hold (boolean) are required");
-    }
-
-    const paymentDoc = await db.collection("payments").doc(paymentId).get();
-    if (!paymentDoc.exists) {
-      throw new HttpsError("not-found", "Payment not found");
-    }
-
-    await paymentDoc.ref.update({
-      payoutHeld: hold,
-      payoutHoldReason: hold ? (reason || "Admin hold") : null,
-      payoutHoldAt: hold ? admin.firestore.FieldValue.serverTimestamp() : null,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // Log admin action
-    await db.collection("adminActions").add({
-      adminId: userId,
-      action: hold ? "hold_payout" : "release_payout",
-      paymentId,
-      reason: reason || "",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    return { success: true, message: hold ? "Payout held" : "Payout released" };
-  } catch (error: any) {
-    logger.error("Error holding payout", error);
-    throw new HttpsError("internal", error.message || "Failed to hold payout");
-  }
-});
-
-/**
- * Get all reviews (admin only)
- */
-export const adminGetReviews = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { status, chefId, sessionId, limit = 50, startAfter } = request.data || {};
-    
-    let query: admin.firestore.Query = db.collection("reviews");
-    
-    if (status) {
-      query = query.where("status", "==", status);
-    }
-    if (chefId) {
-      query = query.where("chefId", "==", chefId);
-    }
-    if (sessionId) {
-      query = query.where("sessionId", "==", sessionId);
-    }
-    
-    query = query.orderBy("createdAt", "desc").limit(limit);
-    
-    if (startAfter) {
-      const startAfterDoc = await db.collection("reviews").doc(startAfter).get();
-      if (startAfterDoc.exists) {
-        query = query.startAfter(startAfterDoc);
-      }
-    }
-
-    const snapshot = await query.get();
-    const reviews = snapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        ...data,
-      };
-    });
-
-    return { reviews, hasMore: snapshot.docs.length === limit };
-  } catch (error: any) {
-    logger.error("Error getting reviews", error);
-    throw new HttpsError("internal", "Failed to get reviews");
-  }
-});
-
-/**
- * Remove review (admin only)
- */
-export const adminRemoveReview = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    const { reviewId, reason } = request.data;
-    
-    if (!reviewId) {
-      throw new HttpsError("invalid-argument", "reviewId is required");
-    }
-
-    const reviewDoc = await db.collection("reviews").doc(reviewId).get();
-    if (!reviewDoc.exists) {
-      throw new HttpsError("not-found", "Review not found");
-    }
-
-    const reviewData = reviewDoc.data();
-    
-    // Update review status instead of deleting (for audit trail)
-    await reviewDoc.ref.update({
-      status: "removed",
-      removedAt: admin.firestore.FieldValue.serverTimestamp(),
-      removedBy: userId,
-      removalReason: reason || "Policy violation",
-    });
-
-    // Recalculate chef reputation if needed
-    if (reviewData?.chefId) {
-      // Trigger reputation recalculation
-      await calculateChefReputation(reviewData.chefId);
-    }
-
-    // Log admin action
-    await db.collection("adminActions").add({
-      adminId: userId,
-      action: "remove_review",
-      reviewId,
-      reason: reason || "",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    return { success: true, message: "Review removed" };
-  } catch (error: any) {
-    logger.error("Error removing review", error);
-    throw new HttpsError("internal", error.message || "Failed to remove review");
-  }
-});
-
-/**
- * Get system health (admin only)
- */
-export const adminGetSystemHealth = onCall(async (request) => {
-  const userId = request.auth?.uid;
-  if (!userId) {
-    throw new HttpsError("unauthenticated", "User must be authenticated");
-  }
-
-  const isAdmin = await checkAdminAccess(userId);
-  if (!isAdmin) {
-    throw new HttpsError("permission-denied", "Admin access required");
-  }
-
-  try {
-    // Get failed notifications (last 24 hours)
-    const yesterday = new Date();
-    yesterday.setHours(yesterday.getHours() - 24);
-    
-    const failedNotifications = await db
-      .collection("notifications")
-      .where("status", "==", "failed")
-      .where("createdAt", ">=", admin.firestore.Timestamp.fromDate(yesterday))
-      .orderBy("createdAt", "desc")
-      .limit(100)
-      .get();
-
-    // Get recent admin actions
-    const recentActions = await db
-      .collection("adminActions")
-      .orderBy("timestamp", "desc")
-      .limit(50)
-      .get();
-
-    // Get pending payouts count
-    const pendingPayouts = await db
-      .collection("payments")
-      .where("chefPayoutStatus", "==", "pending_payout")
-      .get();
-
-    // Get suspended users count
-    const suspendedUsers = await db
-      .collection("users")
-      .where("status", "==", "suspended")
-      .get();
-
-    return {
-      failedNotifications: failedNotifications.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      })),
-      recentActions: recentActions.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      })),
-      stats: {
-        pendingPayouts: pendingPayouts.size,
-        suspendedUsers: suspendedUsers.size,
-        failedNotifications24h: failedNotifications.size,
-      },
-    };
-  } catch (error: any) {
-    logger.error("Error getting system health", error);
-    throw new HttpsError("internal", "Failed to get system health");
-  }
-});

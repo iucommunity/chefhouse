@@ -554,82 +554,6 @@ export const fanProfileService = {
   },
 }
 
-// Admin Service
-export const adminService = {
-  // User Management
-  getUsers: async (filters?: { role?: string; status?: string; limit?: number; startAfter?: string }) => {
-    const getUsersFn = httpsCallable(functions, 'adminGetUsers')
-    const result = await getUsersFn(filters || {})
-    return result.data as { users: any[]; hasMore: boolean }
-  },
-
-  updateUserStatus: async (targetUserId: string, status: 'active' | 'suspended' | 'deleted', reason?: string) => {
-    const updateStatusFn = httpsCallable(functions, 'adminUpdateUserStatus')
-    const result = await updateStatusFn({ targetUserId, status, reason })
-    return result.data as { success: boolean; message: string }
-  },
-
-  // Session Oversight
-  getSessions: async (filters?: { status?: string; chefId?: string; limit?: number; startAfter?: string }) => {
-    const getSessionsFn = httpsCallable(functions, 'adminGetSessions')
-    const result = await getSessionsFn(filters || {})
-    return result.data as { sessions: any[]; hasMore: boolean }
-  },
-
-  cancelSession: async (sessionId: string, reason?: string) => {
-    const cancelSessionFn = httpsCallable(functions, 'adminCancelSession')
-    const result = await cancelSessionFn({ sessionId, reason })
-    return result.data as { success: boolean; message: string }
-  },
-
-  // Payment Oversight
-  getPayments: async (filters?: { status?: string; chefId?: string; payerId?: string; limit?: number; startAfter?: string }) => {
-    const getPaymentsFn = httpsCallable(functions, 'adminGetPayments')
-    const result = await getPaymentsFn(filters || {})
-    return result.data as { payments: any[]; hasMore: boolean }
-  },
-
-  triggerRefund: async (paymentId: string, reason?: string) => {
-    const triggerRefundFn = httpsCallable(functions, 'adminTriggerRefund')
-    const result = await triggerRefundFn({ paymentId, reason })
-    return result.data as { success: boolean; refundId?: string }
-  },
-
-  holdPayout: async (paymentId: string, hold: boolean, reason?: string) => {
-    const holdPayoutFn = httpsCallable(functions, 'adminHoldPayout')
-    const result = await holdPayoutFn({ paymentId, hold, reason })
-    return result.data as { success: boolean; message: string }
-  },
-
-  // Review Moderation
-  getReviews: async (filters?: { status?: string; chefId?: string; sessionId?: string; limit?: number; startAfter?: string }) => {
-    const getReviewsFn = httpsCallable(functions, 'adminGetReviews')
-    const result = await getReviewsFn(filters || {})
-    return result.data as { reviews: any[]; hasMore: boolean }
-  },
-
-  removeReview: async (reviewId: string, reason?: string) => {
-    const removeReviewFn = httpsCallable(functions, 'adminRemoveReview')
-    const result = await removeReviewFn({ reviewId, reason })
-    return result.data as { success: boolean; message: string }
-  },
-
-  // System Health
-  getSystemHealth: async () => {
-    const getSystemHealthFn = httpsCallable(functions, 'adminGetSystemHealth')
-    const result = await getSystemHealthFn({})
-    return result.data as {
-      failedNotifications: any[]
-      recentActions: any[]
-      stats: {
-        pendingPayouts: number
-        suspendedUsers: number
-        failedNotifications24h: number
-      }
-    }
-  },
-}
-
 export default {
   auth: authService,
   firestore: firestoreService,
@@ -640,6 +564,5 @@ export default {
   review: reviewService,
   stripeConnect: stripeConnectService,
   fanProfile: fanProfileService,
-  admin: adminService,
 }
 
