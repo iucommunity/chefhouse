@@ -267,6 +267,22 @@ export const storageService = {
   },
 }
 
+// Venue Service (Public)
+export const venueService = {
+  // Get all approved venues
+  getVenues: async (params?: {city?: string; country?: string}) => {
+    const getVenuesFn = httpsCallable(functions, 'getVenues')
+    const result = await getVenuesFn(params || {})
+    return result.data as any[]
+  },
+  // Get venue by ID
+  getVenue: async (venueId: string) => {
+    const getVenueFn = httpsCallable(functions, 'getVenue')
+    const result = await getVenueFn({ venueId })
+    return result.data as any
+  },
+}
+
 // Session Service
 export const sessionService = {
   // Create session
@@ -678,5 +694,6 @@ export default {
   stripeConnect: stripeConnectService,
   fanProfile: fanProfileService,
   admin: adminService,
+  venue: venueService,
 }
 

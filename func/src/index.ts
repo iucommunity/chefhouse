@@ -1236,12 +1236,35 @@ export const getVenue = onCall(async (request) => {
       throw new HttpsError("permission-denied", "Venue not available");
     }
 
-    return {
+    // Build response object, excluding undefined location
+    const response: any = {
       id: venueDoc.id,
-      ...venueData,
-      createdAt: venueData.createdAt?.seconds ? {seconds: venueData.createdAt.seconds, nanoseconds: venueData.createdAt.nanoseconds} : venueData.createdAt,
-      updatedAt: venueData.updatedAt?.seconds ? {seconds: venueData.updatedAt.seconds, nanoseconds: venueData.updatedAt.nanoseconds} : venueData.updatedAt,
+      name: venueData.name,
+      type: venueData.type,
+      address: venueData.address,
+      capacity: venueData.capacity,
+      amenities: venueData.amenities || [],
+      status: venueData.status,
     };
+    
+    // Only include optional fields if they exist
+    if (venueData.description) {
+      response.description = venueData.description;
+    }
+    if (venueData.images && venueData.images.length > 0) {
+      response.images = venueData.images;
+    }
+    if (venueData.location && venueData.location.lat && venueData.location.lng) {
+      response.location = venueData.location;
+    }
+    if (venueData.defaultVenueShare) {
+      response.defaultVenueShare = venueData.defaultVenueShare;
+    }
+    
+    response.createdAt = venueData.createdAt?.seconds ? {seconds: venueData.createdAt.seconds, nanoseconds: venueData.createdAt.nanoseconds} : venueData.createdAt;
+    response.updatedAt = venueData.updatedAt?.seconds ? {seconds: venueData.updatedAt.seconds, nanoseconds: venueData.updatedAt.nanoseconds} : venueData.updatedAt;
+    
+    return response;
   } catch (error: any) {
     logger.error("Get venue error", error);
     if (error instanceof HttpsError) {
@@ -1271,18 +1294,28 @@ export const getVenues = onCall(async (request) => {
     const venuesSnapshot = await query.get();
     const venues = venuesSnapshot.docs.map((doc) => {
       const data = doc.data() as VenueData;
-      return {
+      const venue: any = {
         id: doc.id,
         name: data.name,
         type: data.type,
         address: data.address,
-        location: data.location,
         capacity: data.capacity,
-        amenities: data.amenities,
-        description: data.description,
-        images: data.images,
-        defaultVenueShare: data.defaultVenueShare,
+        amenities: data.amenities || [],
       };
+      // Only include optional fields if they exist
+      if (data.description) {
+        venue.description = data.description;
+      }
+      if (data.images && data.images.length > 0) {
+        venue.images = data.images;
+      }
+      if (data.location && data.location.lat && data.location.lng) {
+        venue.location = data.location;
+      }
+      if (data.defaultVenueShare) {
+        venue.defaultVenueShare = data.defaultVenueShare;
+      }
+      return venue;
     });
 
     return venues;
