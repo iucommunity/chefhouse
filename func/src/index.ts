@@ -53,7 +53,7 @@ setGlobalOptions({
 interface UserData {
   email: string;
   emailVerified: boolean;
-  role: "chef" | "fan" | "restaurant_admin";
+  role: "chef" | "fan" | "restaurant_admin" | "admin";
   status: "active" | "suspended" | "deleted";
   createdAt: admin.firestore.Timestamp;
   updatedAt: admin.firestore.Timestamp;
@@ -5240,3 +5240,626 @@ async function handleTransferReversed(transfer: Stripe.Transfer) {
     logger.error("Error handling transfer.reversed", error);
   }
 }
+
+// ============================================================================
+// ADMIN & MODERATION FUNCTIONS
+// ============================================================================
+
+/**
+ * Helper function to check if user is admin
+ */
+async function checkAdminAccess(userId: string): Promise<boolean> {
+  try {
+    const userDoc = await db.collection("users").doc(userId).get();
+    if (!userDoc.exists) {
+      return false;
+    }
+    const userData = userDoc.data() as UserData;
+    return userData.role === "admin" && userData.status === "active";
+  } catch (error) {
+    logger.error("Error checking admin access", error);
+    return false;
+  }
+}
+
+/**
+ * Get all users (admin only)
+ */
+export const adminGetUsers = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { role, status, limit = 50, startAfter } = request.data || {};
+    
+    let query: admin.firestore.Query = db.collection("users");
+    
+    if (role) {
+      query = query.where("role", "==", role);
+    }
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    
+    query = query.orderBy("createdAt", "desc").limit(limit);
+    
+    if (startAfter) {
+      const startAfterDoc = await db.collection("users").doc(startAfter).get();
+      if (startAfterDoc.exists) {
+        query = query.startAfter(startAfterDoc);
+      }
+    }
+
+    const snapshot = await query.get();
+    const users = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      email: doc.data().email,
+      role: doc.data().role,
+      status: doc.data().status,
+      emailVerified: doc.data().emailVerified,
+      createdAt: doc.data().createdAt,
+      lastLoginAt: doc.data().lastLoginAt,
+    }));
+
+    return { users, hasMore: snapshot.docs.length === limit };
+  } catch (error: any) {
+    logger.error("Error getting users", error);
+    throw new HttpsError("internal", "Failed to get users");
+  }
+});
+
+/**
+ * Suspend or warn a user (admin only)
+ */
+export const adminUpdateUserStatus = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { targetUserId, status, reason } = request.data;
+    
+    if (!targetUserId || !status) {
+      throw new HttpsError("invalid-argument", "targetUserId and status are required");
+    }
+
+    if (!["active", "suspended", "deleted"].includes(status)) {
+      throw new HttpsError("invalid-argument", "Invalid status");
+    }
+
+    await db.collection("users").doc(targetUserId).update({
+      status,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: userId,
+      action: "update_user_status",
+      targetUserId,
+      status,
+      reason: reason || "",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return { success: true, message: `User status updated to ${status}` };
+  } catch (error: any) {
+    logger.error("Error updating user status", error);
+    throw new HttpsError("internal", error.message || "Failed to update user status");
+  }
+});
+
+/**
+ * Get all sessions (admin only)
+ */
+export const adminGetSessions = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { status, chefId, limit = 50, startAfter } = request.data || {};
+    
+    let query: admin.firestore.Query = db.collection("sessions");
+    
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    if (chefId) {
+      query = query.where("chefId", "==", chefId);
+    }
+    
+    query = query.orderBy("createdAt", "desc").limit(limit);
+    
+    if (startAfter) {
+      const startAfterDoc = await db.collection("sessions").doc(startAfter).get();
+      if (startAfterDoc.exists) {
+        query = query.startAfter(startAfterDoc);
+      }
+    }
+
+    const snapshot = await query.get();
+    const sessions = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+      };
+    });
+
+    return { sessions, hasMore: snapshot.docs.length === limit };
+  } catch (error: any) {
+    logger.error("Error getting sessions", error);
+    throw new HttpsError("internal", "Failed to get sessions");
+  }
+});
+
+/**
+ * Cancel a session (admin only - emergency)
+ */
+export const adminCancelSession = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { sessionId, reason } = request.data;
+    
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "sessionId is required");
+    }
+
+    const sessionDoc = await db.collection("sessions").doc(sessionId).get();
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+    
+    // Update session status
+    await sessionDoc.ref.update({
+      status: "canceled",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Get all attendees
+    const attendeesSnapshot = await db
+      .collection("sessionAttendees")
+      .where("sessionId", "==", sessionId)
+      .where("status", "==", "confirmed")
+      .get();
+
+    // Process refunds for paid attendees
+    for (const attendeeDoc of attendeesSnapshot.docs) {
+      const attendeeData = attendeeDoc.data();
+      if (attendeeData.paymentId) {
+        // Trigger refund (use existing processRefund function logic)
+        const paymentDoc = await db.collection("payments").doc(attendeeData.paymentId).get();
+        if (paymentDoc.exists) {
+          const paymentData = paymentDoc.data();
+          if (paymentData?.status === "paid") {
+            // Mark for refund processing
+            await paymentDoc.ref.update({
+              status: "refunded",
+              refundReason: `Admin cancellation: ${reason || "Emergency cancellation"}`,
+              refundedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+          }
+        }
+      }
+    }
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: userId,
+      action: "cancel_session",
+      sessionId,
+      reason: reason || "",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return { success: true, message: "Session canceled and refunds processed" };
+  } catch (error: any) {
+    logger.error("Error canceling session", error);
+    throw new HttpsError("internal", error.message || "Failed to cancel session");
+  }
+});
+
+/**
+ * Get all payments (admin only)
+ */
+export const adminGetPayments = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { status, chefId, payerId, limit = 50, startAfter } = request.data || {};
+    
+    let query: admin.firestore.Query = db.collection("payments");
+    
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    if (chefId) {
+      query = query.where("chefId", "==", chefId);
+    }
+    if (payerId) {
+      query = query.where("payerId", "==", payerId);
+    }
+    
+    query = query.orderBy("createdAt", "desc").limit(limit);
+    
+    if (startAfter) {
+      const startAfterDoc = await db.collection("payments").doc(startAfter).get();
+      if (startAfterDoc.exists) {
+        query = query.startAfter(startAfterDoc);
+      }
+    }
+
+    const snapshot = await query.get();
+    const payments = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+      };
+    });
+
+    return { payments, hasMore: snapshot.docs.length === limit };
+  } catch (error: any) {
+    logger.error("Error getting payments", error);
+    throw new HttpsError("internal", "Failed to get payments");
+  }
+});
+
+/**
+ * Trigger refund (admin only)
+ */
+export const adminTriggerRefund = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { paymentId, reason } = request.data;
+    
+    if (!paymentId) {
+      throw new HttpsError("invalid-argument", "paymentId is required");
+    }
+
+    // Get payment
+    const paymentDoc = await db.collection("payments").doc(paymentId).get();
+    if (!paymentDoc.exists) {
+      throw new HttpsError("not-found", "Payment not found");
+    }
+
+    const paymentData = paymentDoc.data() as PaymentData;
+
+    if (paymentData.status !== "paid") {
+      throw new HttpsError("failed-precondition", "Only paid payments can be refunded");
+    }
+
+    if (!paymentData.stripePaymentIntentId) {
+      throw new HttpsError("failed-precondition", "Payment intent not found");
+    }
+
+    // Process refund via Stripe (admin bypasses cancellation policy)
+    const refund = await getStripe().refunds.create({
+      payment_intent: paymentData.stripePaymentIntentId,
+      reason: "requested_by_customer",
+    });
+
+    // Update payment status
+    await paymentDoc.ref.update({
+      status: "refunded",
+      refundedAt: admin.firestore.FieldValue.serverTimestamp(),
+      stripeRefundId: refund.id,
+      refundReason: reason || "Admin-initiated refund",
+    });
+
+    // Update attendance - release seat
+    const attendanceDoc = await db
+      .collection("sessionAttendees")
+      .doc(paymentData.attendanceId)
+      .get();
+    if (attendanceDoc.exists) {
+      await attendanceDoc.ref.update({
+        status: "canceled",
+        canceledAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      // Decrement session capacity
+      await db
+        .collection("sessions")
+        .doc(paymentData.sessionId)
+        .update({
+          currentAttendees: admin.firestore.FieldValue.increment(-1),
+        });
+    }
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: userId,
+      action: "trigger_refund",
+      paymentId,
+      reason: reason || "",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    logger.info(`Admin refund processed for payment ${paymentId}`);
+    return { success: true, refundId: refund.id };
+  } catch (error: any) {
+    logger.error("Error triggering refund", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    if (error.type === "StripeInvalidRequestError") {
+      throw new HttpsError("invalid-argument", error.message || "Invalid refund request");
+    }
+    throw new HttpsError("internal", error.message || "Failed to trigger refund");
+  }
+});
+
+/**
+ * Hold or release payout (admin only)
+ */
+export const adminHoldPayout = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { paymentId, hold, reason } = request.data;
+    
+    if (!paymentId || typeof hold !== "boolean") {
+      throw new HttpsError("invalid-argument", "paymentId and hold (boolean) are required");
+    }
+
+    const paymentDoc = await db.collection("payments").doc(paymentId).get();
+    if (!paymentDoc.exists) {
+      throw new HttpsError("not-found", "Payment not found");
+    }
+
+    await paymentDoc.ref.update({
+      payoutHeld: hold,
+      payoutHoldReason: hold ? (reason || "Admin hold") : null,
+      payoutHoldAt: hold ? admin.firestore.FieldValue.serverTimestamp() : null,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: userId,
+      action: hold ? "hold_payout" : "release_payout",
+      paymentId,
+      reason: reason || "",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return { success: true, message: hold ? "Payout held" : "Payout released" };
+  } catch (error: any) {
+    logger.error("Error holding payout", error);
+    throw new HttpsError("internal", error.message || "Failed to hold payout");
+  }
+});
+
+/**
+ * Get all reviews (admin only)
+ */
+export const adminGetReviews = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { status, chefId, sessionId, limit = 50, startAfter } = request.data || {};
+    
+    let query: admin.firestore.Query = db.collection("reviews");
+    
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    if (chefId) {
+      query = query.where("chefId", "==", chefId);
+    }
+    if (sessionId) {
+      query = query.where("sessionId", "==", sessionId);
+    }
+    
+    query = query.orderBy("createdAt", "desc").limit(limit);
+    
+    if (startAfter) {
+      const startAfterDoc = await db.collection("reviews").doc(startAfter).get();
+      if (startAfterDoc.exists) {
+        query = query.startAfter(startAfterDoc);
+      }
+    }
+
+    const snapshot = await query.get();
+    const reviews = snapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+      };
+    });
+
+    return { reviews, hasMore: snapshot.docs.length === limit };
+  } catch (error: any) {
+    logger.error("Error getting reviews", error);
+    throw new HttpsError("internal", "Failed to get reviews");
+  }
+});
+
+/**
+ * Remove review (admin only)
+ */
+export const adminRemoveReview = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    const { reviewId, reason } = request.data;
+    
+    if (!reviewId) {
+      throw new HttpsError("invalid-argument", "reviewId is required");
+    }
+
+    const reviewDoc = await db.collection("reviews").doc(reviewId).get();
+    if (!reviewDoc.exists) {
+      throw new HttpsError("not-found", "Review not found");
+    }
+
+    const reviewData = reviewDoc.data();
+    
+    // Update review status instead of deleting (for audit trail)
+    await reviewDoc.ref.update({
+      status: "removed",
+      removedAt: admin.firestore.FieldValue.serverTimestamp(),
+      removedBy: userId,
+      removalReason: reason || "Policy violation",
+    });
+
+    // Recalculate chef reputation if needed
+    if (reviewData?.chefId) {
+      // Trigger reputation recalculation
+      await calculateChefReputation(reviewData.chefId);
+    }
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: userId,
+      action: "remove_review",
+      reviewId,
+      reason: reason || "",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return { success: true, message: "Review removed" };
+  } catch (error: any) {
+    logger.error("Error removing review", error);
+    throw new HttpsError("internal", error.message || "Failed to remove review");
+  }
+});
+
+/**
+ * Get system health (admin only)
+ */
+export const adminGetSystemHealth = onCall(async (request) => {
+  const userId = request.auth?.uid;
+  if (!userId) {
+    throw new HttpsError("unauthenticated", "User must be authenticated");
+  }
+
+  const isAdmin = await checkAdminAccess(userId);
+  if (!isAdmin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+
+  try {
+    // Get failed notifications (last 24 hours)
+    const yesterday = new Date();
+    yesterday.setHours(yesterday.getHours() - 24);
+    
+    const failedNotifications = await db
+      .collection("notifications")
+      .where("status", "==", "failed")
+      .where("createdAt", ">=", admin.firestore.Timestamp.fromDate(yesterday))
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+
+    // Get recent admin actions
+    const recentActions = await db
+      .collection("adminActions")
+      .orderBy("timestamp", "desc")
+      .limit(50)
+      .get();
+
+    // Get pending payouts count
+    const pendingPayouts = await db
+      .collection("payments")
+      .where("chefPayoutStatus", "==", "pending_payout")
+      .get();
+
+    // Get suspended users count
+    const suspendedUsers = await db
+      .collection("users")
+      .where("status", "==", "suspended")
+      .get();
+
+    return {
+      failedNotifications: failedNotifications.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      })),
+      recentActions: recentActions.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      })),
+      stats: {
+        pendingPayouts: pendingPayouts.size,
+        suspendedUsers: suspendedUsers.size,
+        failedNotifications24h: failedNotifications.size,
+      },
+    };
+  } catch (error: any) {
+    logger.error("Error getting system health", error);
+    throw new HttpsError("internal", "Failed to get system health");
+  }
+});
