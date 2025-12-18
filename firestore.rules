@@ -99,6 +99,20 @@ service cloud.firestore {
       allow write: if false;
     }
     
+    // Venues (infrastructure assets - read-only for users, admin-only writes via backend)
+    match /venues/{venueId} {
+      // Anyone can read approved venues
+      allow read: if request.auth != null && resource.data.status == "approved";
+      // No client writes - only admin via backend functions can write venues
+      allow write: if false;
+    }
+    
+    // Admin Actions (audit log - backend-only writes)
+    match /adminActions/{actionId} {
+      // No client access - backend-only for audit trail
+      allow read, write: if false;
+    }
+    
     // Temporary: Allow all access for development (remove in production)
     match /{document=**} {
       allow read, write: if request.time < timestamp.date(2026, 1, 14);

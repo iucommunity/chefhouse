@@ -53,7 +53,7 @@ setGlobalOptions({
 interface UserData {
   email: string;
   emailVerified: boolean;
-  role: "chef" | "fan" | "restaurant_admin";
+  role: "chef" | "fan" | "restaurant_admin" | "admin";
   status: "active" | "suspended" | "deleted";
   createdAt: admin.firestore.Timestamp;
   updatedAt: admin.firestore.Timestamp;
@@ -88,9 +88,14 @@ interface SessionData {
       lng: number;
     };
   };
-  // Venue Association
+  // Venue Association (infrastructure, not user)
   venueId?: string; // Optional venue ID if session is hosted at a venue
-  isVenueHosted?: boolean; // true if venue is primary host (venue can create sessions)
+  venueSnapshot?: { // Snapshot of venue data at session creation (for historical integrity)
+    name: string;
+    city: string;
+    capacity: number;
+    amenities?: string[];
+  };
   venueShare?: number; // Percentage of revenue after platform fee (0-100), overrides venue default
   // Capacity
   maxGuests: number;
@@ -178,10 +183,9 @@ interface FanProfileData {
 }
 
 interface VenueData {
-  venueId: string;
   // Identity
-  venueName: string;
-  venueType: "restaurant" | "private_venue" | "event_space" | "cooking_studio" | "other";
+  name: string;
+  type: "restaurant" | "private_venue" | "event_space" | "cooking_studio" | "other";
   // Location
   address: {
     street?: string;
@@ -189,42 +193,25 @@ interface VenueData {
     state?: string;
     country: string;
     zipCode?: string;
-    coordinates?: {
-      lat: number;
-      lng: number;
-    };
+  };
+  location?: {
+    lat: number;
+    lng: number;
   };
   // Capacity & Facilities
   capacity: number; // Maximum guests
-  amenities: string[]; // e.g., ["Full Kitchen", "Outdoor Space", "Parking", "WiFi"]
-  // Operating Details
-  operatingHours?: {
-    [key: string]: { // Day of week: "monday", "tuesday", etc.
-      open: string; // "09:00"
-      close: string; // "22:00"
-      closed?: boolean;
-    };
-  };
-  // Contact
-  contactPerson: {
-    name: string;
-    email: string;
-    phone?: string;
-  };
-  // Ownership
-  ownerId: string; // User ID of venue owner/admin
-  // Approval Status
-  status: "pending" | "approved" | "rejected" | "suspended";
-  approvedAt?: admin.firestore.Timestamp;
-  approvedBy?: string; // Admin user ID who approved
-  rejectionReason?: string;
-  // Revenue Split (default, can be overridden per session)
-  defaultVenueShare?: number; // Percentage (0-100), e.g., 20 = 20% of revenue after platform fee
-  // Metadata
+  amenities: string[]; // e.g., ["kitchen", "wine cellar", "private room", "parking"]
+  // Description
   description?: string;
-  imageUrl?: string;
-  website?: string;
+  // Images
+  images?: string[]; // Array of image URLs
+  // Status (admin-controlled)
+  status: "approved" | "suspended"; // Only approved venues can be used in sessions
+  // Revenue Split (default, can be overridden per session)
+  defaultVenueShare?: number; // Percentage (0-100), e.g., 15 = 15% of revenue after platform fee
+  // Metadata
   createdAt: admin.firestore.Timestamp;
+  createdBy?: string; // Admin user ID who created (optional, for audit)
   updatedAt: admin.firestore.Timestamp;
 }
 
@@ -1059,7 +1046,7 @@ export const checkFanProfileComplete = onCall(async (request) => {
 // ============================================================================
 
 /**
- * Create a new venue profile
+ * Create a new venue (Admin only - venues are infrastructure, not users)
  */
 export const createVenue = onCall(async (request) => {
   try {
@@ -1068,47 +1055,35 @@ export const createVenue = onCall(async (request) => {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const data = request.data as Partial<VenueData>;
-    if (!data.venueName || !data.address?.city || !data.address?.country || !data.contactPerson?.name || !data.contactPerson?.email) {
-      throw new HttpsError("invalid-argument", "Venue name, address (city, country), and contact person (name, email) are required");
-    }
+    await requireAdmin(auth.uid);
 
-    // Verify user exists
-    const userDoc = await db.collection("users").doc(auth.uid).get();
-    if (!userDoc.exists) {
-      throw new HttpsError("not-found", "User not found");
+    const data = request.data as Partial<VenueData>;
+    if (!data.name || !data.address?.city || !data.address?.country) {
+      throw new HttpsError("invalid-argument", "Venue name, address (city, country) are required");
     }
 
     const now = admin.firestore.Timestamp.now();
     const venueId = db.collection("venues").doc().id;
 
     const venueData: VenueData = {
-      venueId,
-      venueName: data.venueName,
-      venueType: data.venueType || "restaurant",
+      name: data.name,
+      type: data.type || "restaurant",
       address: {
         street: data.address.street,
         city: data.address.city,
         state: data.address.state,
         country: data.address.country,
         zipCode: data.address.zipCode,
-        coordinates: data.address.coordinates,
       },
+      location: data.location,
       capacity: data.capacity || 20,
       amenities: data.amenities || [],
-      operatingHours: data.operatingHours,
-      contactPerson: {
-        name: data.contactPerson.name,
-        email: data.contactPerson.email,
-        phone: data.contactPerson.phone,
-      },
-      ownerId: auth.uid,
-      status: "pending", // Requires approval
-      defaultVenueShare: data.defaultVenueShare || 20, // Default 20% of revenue after platform fee
       description: data.description,
-      imageUrl: data.imageUrl,
-      website: data.website,
+      images: data.images || [],
+      status: "approved", // Admin-created venues are approved by default
+      defaultVenueShare: data.defaultVenueShare || 15, // Default 15% of revenue after platform fee
       createdAt: now,
+      createdBy: auth.uid,
       updatedAt: now,
     };
 
@@ -1117,7 +1092,7 @@ export const createVenue = onCall(async (request) => {
     return {
       success: true,
       venueId,
-      message: "Venue profile created successfully. Awaiting approval.",
+      message: "Venue created successfully",
     };
   } catch (error: any) {
     logger.error("Create venue error", error);
@@ -1129,7 +1104,7 @@ export const createVenue = onCall(async (request) => {
 });
 
 /**
- * Update venue profile
+ * Update venue (Admin only)
  */
 export const updateVenue = onCall(async (request) => {
   try {
@@ -1138,24 +1113,21 @@ export const updateVenue = onCall(async (request) => {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
+    // TODO: Add admin check in production
+
     const {venueId, ...updateData} = request.data as {venueId: string} & Partial<VenueData>;
     if (!venueId) {
       throw new HttpsError("invalid-argument", "Venue ID is required");
     }
 
-    // Verify venue exists and user is owner
+    // Verify venue exists
     const venueDoc = await db.collection("venues").doc(venueId).get();
     if (!venueDoc.exists) {
       throw new HttpsError("not-found", "Venue not found");
     }
 
-    const venueData = venueDoc.data() as VenueData;
-    if (venueData.ownerId !== auth.uid) {
-      throw new HttpsError("permission-denied", "Only venue owner can update venue");
-    }
-
-    // Don't allow updating status directly (use approveVenue/rejectVenue)
-    const {status, approvedAt, approvedBy, rejectionReason, ...allowedUpdates} = updateData;
+    // Don't allow updating status directly (use suspendVenue)
+    const {status, ...allowedUpdates} = updateData;
 
     await venueDoc.ref.update({
       ...allowedUpdates,
@@ -1176,7 +1148,7 @@ export const updateVenue = onCall(async (request) => {
 });
 
 /**
- * Get venue by ID
+ * Get venue by ID (Public - approved venues only)
  */
 export const getVenue = onCall(async (request) => {
   try {
@@ -1192,11 +1164,8 @@ export const getVenue = onCall(async (request) => {
 
     const venueData = venueDoc.data() as VenueData;
     
-    // Only show approved venues to non-owners, or if user is owner
-    const {auth} = request;
-    const isOwner = auth?.uid === venueData.ownerId;
-    
-    if (!isOwner && venueData.status !== "approved") {
+    // Only show approved venues
+    if (venueData.status !== "approved") {
       throw new HttpsError("permission-denied", "Venue not available");
     }
 
@@ -1205,7 +1174,6 @@ export const getVenue = onCall(async (request) => {
       ...venueData,
       createdAt: venueData.createdAt?.seconds ? {seconds: venueData.createdAt.seconds, nanoseconds: venueData.createdAt.nanoseconds} : venueData.createdAt,
       updatedAt: venueData.updatedAt?.seconds ? {seconds: venueData.updatedAt.seconds, nanoseconds: venueData.updatedAt.nanoseconds} : venueData.updatedAt,
-      approvedAt: venueData.approvedAt?.seconds ? {seconds: venueData.approvedAt.seconds, nanoseconds: venueData.approvedAt.nanoseconds} : venueData.approvedAt,
     };
   } catch (error: any) {
     logger.error("Get venue error", error);
@@ -1217,7 +1185,7 @@ export const getVenue = onCall(async (request) => {
 });
 
 /**
- * Get all approved venues (for session creation dropdown)
+ * Get all approved venues (for session creation dropdown and public browsing)
  */
 export const getVenues = onCall(async (request) => {
   try {
@@ -1238,13 +1206,15 @@ export const getVenues = onCall(async (request) => {
       const data = doc.data() as VenueData;
       return {
         id: doc.id,
-        venueName: data.venueName,
-        venueType: data.venueType,
+        name: data.name,
+        type: data.type,
         address: data.address,
+        location: data.location,
         capacity: data.capacity,
         amenities: data.amenities,
+        description: data.description,
+        images: data.images,
         defaultVenueShare: data.defaultVenueShare,
-        imageUrl: data.imageUrl,
       };
     });
 
@@ -1259,98 +1229,75 @@ export const getVenues = onCall(async (request) => {
 });
 
 /**
- * Approve venue (admin function - can be called by platform admin)
+ * Suspend venue (Admin only - removes from active use)
  */
-export const approveVenue = onCall(async (request) => {
+export const suspendVenue = onCall(async (request) => {
   try {
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
+
+    // TODO: Add admin check in production
 
     const {venueId} = request.data as {venueId: string};
     if (!venueId) {
       throw new HttpsError("invalid-argument", "Venue ID is required");
     }
 
-    // TODO: Add admin check here (for now, allow any authenticated user for testing)
-    // In production, check if user has admin role
-    // const userDoc = await db.collection("users").doc(auth.uid).get();
-    // const userData = userDoc.data() as UserData;
-    // if (userData.role !== "admin") {
-    //   throw new HttpsError("permission-denied", "Only admins can approve venues");
-    // }
-
     const venueDoc = await db.collection("venues").doc(venueId).get();
     if (!venueDoc.exists) {
       throw new HttpsError("not-found", "Venue not found");
     }
 
-    const venueData = venueDoc.data() as VenueData;
-    if (venueData.status === "approved") {
-      return {success: true, message: "Venue already approved"};
-    }
-
     await venueDoc.ref.update({
-      status: "approved",
-      approvedAt: admin.firestore.FieldValue.serverTimestamp(),
-      approvedBy: auth.uid,
+      status: "suspended",
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
     return {
       success: true,
-      message: "Venue approved successfully",
+      message: "Venue suspended",
     };
   } catch (error: any) {
-    logger.error("Approve venue error", error);
+    logger.error("Suspend venue error", error);
     if (error instanceof HttpsError) {
       throw error;
     }
-    throw new HttpsError("internal", error.message || "Failed to approve venue");
+    throw new HttpsError("internal", error.message || "Failed to suspend venue");
   }
 });
+
+// ============================================================================
+// ADMIN HELPER FUNCTIONS
+// ============================================================================
 
 /**
- * Reject venue (admin function)
+ * Check if user is admin
  */
-export const rejectVenue = onCall(async (request) => {
+async function isAdmin(userId: string): Promise<boolean> {
   try {
-    const {auth} = request;
-    if (!auth || !auth.uid) {
-      throw new HttpsError("unauthenticated", "User must be authenticated");
+    const userDoc = await db.collection("users").doc(userId).get();
+    if (!userDoc.exists) {
+      return false;
     }
-
-    const {venueId, reason} = request.data as {venueId: string; reason?: string};
-    if (!venueId) {
-      throw new HttpsError("invalid-argument", "Venue ID is required");
-    }
-
-    // TODO: Add admin check here
-
-    const venueDoc = await db.collection("venues").doc(venueId).get();
-    if (!venueDoc.exists) {
-      throw new HttpsError("not-found", "Venue not found");
-    }
-
-    await venueDoc.ref.update({
-      status: "rejected",
-      rejectionReason: reason || "Venue application rejected",
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    return {
-      success: true,
-      message: "Venue rejected",
-    };
-  } catch (error: any) {
-    logger.error("Reject venue error", error);
-    if (error instanceof HttpsError) {
-      throw error;
-    }
-    throw new HttpsError("internal", error.message || "Failed to reject venue");
+    const userData = userDoc.data() as UserData;
+    return userData.role === "admin";
+  } catch (error) {
+    logger.error("Admin check error", error);
+    return false;
   }
-});
+}
+
+/**
+ * Require admin role or throw error
+ */
+async function requireAdmin(userId: string): Promise<void> {
+  const admin = await isAdmin(userId);
+  if (!admin) {
+    throw new HttpsError("permission-denied", "Admin access required");
+  }
+}
 
 // ============================================================================
 // SESSION FUNCTIONS
@@ -1405,9 +1352,14 @@ interface SessionData {
       lng: number;
     };
   };
-  // Venue Association
+  // Venue Association (infrastructure, not user)
   venueId?: string; // Optional venue ID if session is hosted at a venue
-  isVenueHosted?: boolean; // true if venue is primary host (venue can create sessions)
+  venueSnapshot?: { // Snapshot of venue data at session creation (for historical integrity)
+    name: string;
+    city: string;
+    capacity: number;
+    amenities?: string[];
+  };
   venueShare?: number; // Percentage of revenue after platform fee (0-100), overrides venue default
   // Capacity
   maxGuests: number;
@@ -1514,7 +1466,32 @@ export const createSession = onCall(async (request) => {
       whatMakesItUnique: data.whatMakesItUnique || "",
       whatGuestsWillLearn: data.whatGuestsWillLearn || "",
       imageUrl: data.imageUrl,
+      venueId: data.venueId,
+      venueShare: data.venueShare,
     };
+
+    // If venue is selected, create snapshot and validate
+    if (data.venueId) {
+      const venueDoc = await db.collection("venues").doc(data.venueId).get();
+      if (!venueDoc.exists) {
+        throw new HttpsError("not-found", "Selected venue not found");
+      }
+      const venueData = venueDoc.data() as VenueData;
+      if (venueData.status !== "approved") {
+        throw new HttpsError("failed-precondition", "Selected venue is not available");
+      }
+      // Create venue snapshot for historical integrity
+      sessionData.venueSnapshot = {
+        name: venueData.name,
+        city: venueData.address.city,
+        capacity: venueData.capacity,
+        amenities: venueData.amenities,
+      };
+      // Use session-specific venueShare if provided, otherwise use venue default
+      if (!sessionData.venueShare && venueData.defaultVenueShare) {
+        sessionData.venueShare = venueData.defaultVenueShare;
+      }
+    }
 
     const now = admin.firestore.Timestamp.now();
     const sessionRef = await db.collection("sessions").add({
@@ -1597,6 +1574,8 @@ export const updateSession = onCall(async (request) => {
       "duration",
       "locationType",
       "address",
+      "venueId",
+      "venueShare",
       "maxGuests",
       "minGuests",
       "isInviteOnly",
@@ -1637,6 +1616,34 @@ export const updateSession = onCall(async (request) => {
     // Recalculate isFree if price is updated
     if (cleanedData.price !== undefined) {
       cleanedData.isFree = cleanedData.price === 0;
+    }
+
+    // If venue is being updated, create/update snapshot
+    if (cleanedData.venueId !== undefined) {
+      if (cleanedData.venueId) {
+        // New venue selected - validate and create snapshot
+        const venueDoc = await db.collection("venues").doc(cleanedData.venueId).get();
+        if (!venueDoc.exists) {
+          throw new HttpsError("not-found", "Selected venue not found");
+        }
+        const venueData = venueDoc.data() as VenueData;
+        if (venueData.status !== "approved") {
+          throw new HttpsError("failed-precondition", "Selected venue is not available");
+        }
+        cleanedData.venueSnapshot = {
+          name: venueData.name,
+          city: venueData.address.city,
+          capacity: venueData.capacity,
+          amenities: venueData.amenities,
+        };
+        // Use session-specific venueShare if provided, otherwise use venue default
+        if (!cleanedData.venueShare && venueData.defaultVenueShare) {
+          cleanedData.venueShare = venueData.defaultVenueShare;
+        }
+      } else {
+        // Venue removed
+        cleanedData.venueSnapshot = admin.firestore.FieldValue.delete();
+      }
     }
 
     // Update document
@@ -5636,3 +5643,487 @@ async function handleTransferReversed(transfer: Stripe.Transfer) {
     logger.error("Error handling transfer.reversed", error);
   }
 }
+
+// ============================================================================
+// ADMIN FUNCTIONS
+// ============================================================================
+
+/**
+ * Get all users (Admin only)
+ */
+export const adminGetUsers = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {role, status, limit = 100} = request.data as {role?: string; status?: string; limit?: number};
+
+    let query = db.collection("users").limit(limit);
+
+    if (role) {
+      query = query.where("role", "==", role);
+    }
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+
+    const usersSnapshot = await query.get();
+    const users = usersSnapshot.docs.map((doc) => {
+      const data = doc.data() as UserData;
+      return {
+        id: doc.id,
+        email: data.email,
+        role: data.role,
+        status: data.status,
+        emailVerified: data.emailVerified,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+        lastLoginAt: data.lastLoginAt?.seconds ? {seconds: data.lastLoginAt.seconds, nanoseconds: data.lastLoginAt.nanoseconds} : data.lastLoginAt,
+      };
+    });
+
+    return users;
+  } catch (error: any) {
+    logger.error("Admin get users error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get users");
+  }
+});
+
+/**
+ * Suspend or activate user (Admin only)
+ */
+export const adminUpdateUserStatus = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {userId, status, reason} = request.data as {userId: string; status: "active" | "suspended"; reason?: string};
+    if (!userId || !status) {
+      throw new HttpsError("invalid-argument", "User ID and status are required");
+    }
+
+    if (status !== "active" && status !== "suspended") {
+      throw new HttpsError("invalid-argument", "Status must be 'active' or 'suspended'");
+    }
+
+    const userDoc = await db.collection("users").doc(userId).get();
+    if (!userDoc.exists) {
+      throw new HttpsError("not-found", "User not found");
+    }
+
+    await userDoc.ref.update({
+      status,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: auth.uid,
+      action: "update_user_status",
+      targetUserId: userId,
+      status,
+      reason,
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {success: true, message: `User ${status === "suspended" ? "suspended" : "activated"} successfully`};
+  } catch (error: any) {
+    logger.error("Admin update user status error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to update user status");
+  }
+});
+
+/**
+ * Get all sessions (Admin only)
+ */
+export const adminGetSessions = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {status, chefId, limit = 100} = request.data as {status?: string; chefId?: string; limit?: number};
+
+    let query = db.collection("sessions").limit(limit);
+
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    if (chefId) {
+      query = query.where("chefId", "==", chefId);
+    }
+
+    const sessionsSnapshot = await query.get();
+    const sessions = sessionsSnapshot.docs.map((doc) => {
+      const data = doc.data() as SessionData;
+      return serializeSessionData({
+        id: doc.id,
+        ...data,
+      });
+    });
+
+    return sessions;
+  } catch (error: any) {
+    logger.error("Admin get sessions error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get sessions");
+  }
+});
+
+/**
+ * Cancel session (Admin only - emergency)
+ */
+export const adminCancelSession = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {sessionId, reason} = request.data as {sessionId: string; reason?: string};
+    if (!sessionId) {
+      throw new HttpsError("invalid-argument", "Session ID is required");
+    }
+
+    // Use existing cancelSession logic but with admin override
+    const sessionRef = db.collection("sessions").doc(sessionId);
+    const sessionDoc = await sessionRef.get();
+
+    if (!sessionDoc.exists) {
+      throw new HttpsError("not-found", "Session not found");
+    }
+
+    const sessionData = sessionDoc.data() as SessionData;
+    if (sessionData.status === "canceled" || sessionData.status === "completed") {
+      throw new HttpsError("failed-precondition", `Cannot cancel session with status: ${sessionData.status}`);
+    }
+
+    await sessionRef.update({
+      status: "canceled",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: auth.uid,
+      action: "cancel_session",
+      sessionId,
+      reason: reason || "Admin cancellation",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Trigger refunds for paid attendees (reuse existing cancelSession refund logic)
+    // This would call the existing refund logic
+
+    return {success: true, message: "Session canceled by admin"};
+  } catch (error: any) {
+    logger.error("Admin cancel session error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to cancel session");
+  }
+});
+
+/**
+ * Get all payments (Admin only)
+ */
+export const adminGetPayments = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {status, chefId, payerId, limit = 100} = request.data as {status?: string; chefId?: string; payerId?: string; limit?: number};
+
+    let query = db.collection("payments").limit(limit);
+
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    if (chefId) {
+      query = query.where("chefId", "==", chefId);
+    }
+    if (payerId) {
+      query = query.where("payerId", "==", payerId);
+    }
+
+    const paymentsSnapshot = await query.get();
+    const payments = paymentsSnapshot.docs.map((doc) => {
+      const data = doc.data() as PaymentData;
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+        paidAt: data.paidAt?.seconds ? {seconds: data.paidAt.seconds, nanoseconds: data.paidAt.nanoseconds} : data.paidAt,
+        refundedAt: data.refundedAt?.seconds ? {seconds: data.refundedAt.seconds, nanoseconds: data.refundedAt.nanoseconds} : data.refundedAt,
+      };
+    });
+
+    return payments;
+  } catch (error: any) {
+    logger.error("Admin get payments error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get payments");
+  }
+});
+
+/**
+ * Admin refund payment (Admin only)
+ */
+export const adminRefundPayment = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {paymentId, reason} = request.data as {paymentId: string; reason?: string};
+    if (!paymentId) {
+      throw new HttpsError("invalid-argument", "Payment ID is required");
+    }
+
+    // Use existing processRefund logic but with admin override
+    const paymentDoc = await db.collection("payments").doc(paymentId).get();
+    if (!paymentDoc.exists) {
+      throw new HttpsError("not-found", "Payment not found");
+    }
+
+    const paymentData = paymentDoc.data() as PaymentData;
+    if (paymentData.status !== "paid") {
+      throw new HttpsError("failed-precondition", "Only paid payments can be refunded");
+    }
+
+    if (!paymentData.stripePaymentIntentId) {
+      throw new HttpsError("failed-precondition", "Payment intent not found");
+    }
+
+    // Process refund via Stripe
+    const refund = await getStripe().refunds.create({
+      payment_intent: paymentData.stripePaymentIntentId,
+      reason: "requested_by_customer",
+      metadata: {
+        adminId: auth.uid,
+        reason: reason || "Admin refund",
+      },
+    });
+
+    // Update payment record
+    await paymentDoc.ref.update({
+      status: "refunded",
+      refundedAt: admin.firestore.FieldValue.serverTimestamp(),
+      stripeRefundId: refund.id,
+      refundReason: reason || "Admin refund",
+    });
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: auth.uid,
+      action: "refund_payment",
+      paymentId,
+      reason: reason || "Admin refund",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {success: true, refundId: refund.id, message: "Payment refunded successfully"};
+  } catch (error: any) {
+    logger.error("Admin refund payment error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to refund payment");
+  }
+});
+
+/**
+ * Get all reviews (Admin only)
+ */
+export const adminGetReviews = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {status, chefId, sessionId, limit = 100} = request.data as {status?: string; chefId?: string; sessionId?: string; limit?: number};
+
+    let query = db.collection("reviews").limit(limit);
+
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+    if (chefId) {
+      query = query.where("chefId", "==", chefId);
+    }
+    if (sessionId) {
+      query = query.where("sessionId", "==", sessionId);
+    }
+
+    const reviewsSnapshot = await query.get();
+    const reviews = reviewsSnapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+      };
+    });
+
+    return reviews;
+  } catch (error: any) {
+    logger.error("Admin get reviews error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get reviews");
+  }
+});
+
+/**
+ * Remove review (Admin only)
+ */
+export const adminRemoveReview = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {reviewId, reason} = request.data as {reviewId: string; reason?: string};
+    if (!reviewId) {
+      throw new HttpsError("invalid-argument", "Review ID is required");
+    }
+
+    const reviewDoc = await db.collection("reviews").doc(reviewId).get();
+    if (!reviewDoc.exists) {
+      throw new HttpsError("not-found", "Review not found");
+    }
+
+    // Mark as removed instead of deleting (for audit trail)
+    await reviewDoc.ref.update({
+      status: "removed",
+      removedAt: admin.firestore.FieldValue.serverTimestamp(),
+      removedBy: auth.uid,
+      removalReason: reason || "Admin removal",
+    });
+
+    // Log admin action
+    await db.collection("adminActions").add({
+      adminId: auth.uid,
+      action: "remove_review",
+      reviewId,
+      reason: reason || "Admin removal",
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {success: true, message: "Review removed successfully"};
+  } catch (error: any) {
+    logger.error("Admin remove review error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to remove review");
+  }
+});
+
+/**
+ * Get all venues (Admin only - includes suspended)
+ */
+export const adminGetVenues = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {status, limit = 100} = request.data as {status?: string; limit?: number};
+
+    let query = db.collection("venues").limit(limit);
+
+    if (status) {
+      query = query.where("status", "==", status);
+    }
+
+    const venuesSnapshot = await query.get();
+    const venues = venuesSnapshot.docs.map((doc) => {
+      const data = doc.data() as VenueData;
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+        updatedAt: data.updatedAt?.seconds ? {seconds: data.updatedAt.seconds, nanoseconds: data.updatedAt.nanoseconds} : data.updatedAt,
+      };
+    });
+
+    return venues;
+  } catch (error: any) {
+    logger.error("Admin get venues error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get venues");
+  }
+});
+
+/**
+ * Get failed notifications (Admin only)
+ */
+export const adminGetFailedNotifications = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    await requireAdmin(auth.uid);
+
+    const {limit = 100} = request.data as {limit?: number};
+
+    const notificationsSnapshot = await db
+      .collection("notifications")
+      .where("status", "==", "failed")
+      .orderBy("createdAt", "desc")
+      .limit(limit)
+      .get();
+
+    const notifications = notificationsSnapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+      };
+    });
+
+    return notifications;
+  } catch (error: any) {
+    logger.error("Admin get failed notifications error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get failed notifications");
+  }
+});

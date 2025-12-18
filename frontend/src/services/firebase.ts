@@ -554,6 +554,30 @@ export const fanProfileService = {
   },
 }
 
+// Admin Service
+const adminService = {
+  getUsers: (params?: {role?: string; status?: string; limit?: number}) =>
+    callable('adminGetUsers', params),
+  updateUserStatus: (params: {userId: string; status: 'active' | 'suspended'; reason?: string}) =>
+    callable('adminUpdateUserStatus', params),
+  getSessions: (params?: {status?: string; chefId?: string; limit?: number}) =>
+    callable('adminGetSessions', params),
+  cancelSession: (params: {sessionId: string; reason?: string}) =>
+    callable('adminCancelSession', params),
+  getPayments: (params?: {status?: string; chefId?: string; payerId?: string; limit?: number}) =>
+    callable('adminGetPayments', params),
+  refundPayment: (params: {paymentId: string; reason?: string}) =>
+    callable('adminRefundPayment', params),
+  getReviews: (params?: {status?: string; chefId?: string; sessionId?: string; limit?: number}) =>
+    callable('adminGetReviews', params),
+  removeReview: (params: {reviewId: string; reason?: string}) =>
+    callable('adminRemoveReview', params),
+  getVenues: (params?: {status?: string; limit?: number}) =>
+    callable('adminGetVenues', params),
+  getFailedNotifications: (params?: {limit?: number}) =>
+    callable('adminGetFailedNotifications', params),
+}
+
 export default {
   auth: authService,
   firestore: firestoreService,
@@ -564,5 +588,6 @@ export default {
   review: reviewService,
   stripeConnect: stripeConnectService,
   fanProfile: fanProfileService,
+  admin: adminService,
 }
 
