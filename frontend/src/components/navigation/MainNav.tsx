@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, BookmarkCheck } from 'lucide-react'
+import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -29,7 +29,6 @@ export default function MainNav() {
   const navItems = [
     { path: '/explore', label: 'Explore', icon: Compass },
     { path: '/feed', label: 'Feed', icon: Heart },
-    { path: '/saved', label: 'Saved', icon: BookmarkCheck },
   ]
 
   return (

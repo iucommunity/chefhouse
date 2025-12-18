@@ -145,6 +145,8 @@ export default function ProfilePage() {
       switch (activeTab) {
         case 'upcoming':
           return upcoming
+        case 'saved':
+          return savedSessions || []
         case 'completed':
           return completed
         case 'canceled':
@@ -279,6 +281,7 @@ export default function ProfilePage() {
   const tabs = role === 'chef' 
     ? [
         { id: 'upcoming' as TabType, label: 'Upcoming', icon: Calendar },
+        { id: 'saved' as TabType, label: 'Saved', icon: BookmarkCheck },
         { id: 'completed' as TabType, label: 'Completed', icon: CheckCircle2 },
         { id: 'canceled' as TabType, label: 'Canceled', icon: XCircle },
       ]
