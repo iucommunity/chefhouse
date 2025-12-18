@@ -9,7 +9,8 @@ import {
   ChefHat, 
   LogOut,
   ChevronDown,
-  X
+  X,
+  Shield
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { auth } from '../../config/firebase'
@@ -63,7 +64,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
     enabled: !!userId && role === 'chef',
   })
 
-  // Get fan profile for name and avatar if fan
+  // Get fan profile for name and avatar if fan (skip for admin)
   const { data: fanProfile } = useQuery({
     queryKey: ['fanProfile', userId],
     queryFn: async () => {
@@ -126,14 +127,26 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
   }
 
   const menuItems = [
+    ...(role === 'admin' ? [{
+      label: 'Admin Dashboard',
+      icon: Shield,
+      onClick: () => {
+        navigate('/admin/dashboard')
+        setIsOpen(false)
+        onClose?.()
+      },
+    }] : []),
     {
       label: 'Settings',
       icon: Settings,
       onClick: () => {
         if (role === 'chef') {
           navigate('/chef/profile/create')
-        } else {
+        } else if (role === 'fan') {
           navigate('/fan/profile/setup')
+        } else {
+          // Admin - redirect to admin dashboard
+          navigate('/admin/dashboard')
         }
         setIsOpen(false)
         onClose?.()

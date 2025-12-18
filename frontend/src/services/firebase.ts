@@ -556,26 +556,56 @@ export const fanProfileService = {
 
 // Admin Service
 const adminService = {
-  getUsers: (params?: {role?: string; status?: string; limit?: number}) =>
-    callable('adminGetUsers', params),
-  updateUserStatus: (params: {userId: string; status: 'active' | 'suspended'; reason?: string}) =>
-    callable('adminUpdateUserStatus', params),
-  getSessions: (params?: {status?: string; chefId?: string; limit?: number}) =>
-    callable('adminGetSessions', params),
-  cancelSession: (params: {sessionId: string; reason?: string}) =>
-    callable('adminCancelSession', params),
-  getPayments: (params?: {status?: string; chefId?: string; payerId?: string; limit?: number}) =>
-    callable('adminGetPayments', params),
-  refundPayment: (params: {paymentId: string; reason?: string}) =>
-    callable('adminRefundPayment', params),
-  getReviews: (params?: {status?: string; chefId?: string; sessionId?: string; limit?: number}) =>
-    callable('adminGetReviews', params),
-  removeReview: (params: {reviewId: string; reason?: string}) =>
-    callable('adminRemoveReview', params),
-  getVenues: (params?: {status?: string; limit?: number}) =>
-    callable('adminGetVenues', params),
-  getFailedNotifications: (params?: {limit?: number}) =>
-    callable('adminGetFailedNotifications', params),
+  getUsers: async (params?: {role?: string; status?: string; limit?: number}) => {
+    const getUsersFn = httpsCallable(functions, 'adminGetUsers')
+    const result = await getUsersFn(params || {})
+    return result.data as any[]
+  },
+  updateUserStatus: async (params: {userId: string; status: 'active' | 'suspended'; reason?: string}) => {
+    const updateUserStatusFn = httpsCallable(functions, 'adminUpdateUserStatus')
+    const result = await updateUserStatusFn(params)
+    return result.data as { success: boolean; message: string }
+  },
+  getSessions: async (params?: {status?: string; chefId?: string; limit?: number}) => {
+    const getSessionsFn = httpsCallable(functions, 'adminGetSessions')
+    const result = await getSessionsFn(params || {})
+    return result.data as any[]
+  },
+  cancelSession: async (params: {sessionId: string; reason?: string}) => {
+    const cancelSessionFn = httpsCallable(functions, 'adminCancelSession')
+    const result = await cancelSessionFn(params)
+    return result.data as { success: boolean; message: string }
+  },
+  getPayments: async (params?: {status?: string; chefId?: string; payerId?: string; limit?: number}) => {
+    const getPaymentsFn = httpsCallable(functions, 'adminGetPayments')
+    const result = await getPaymentsFn(params || {})
+    return result.data as any[]
+  },
+  refundPayment: async (params: {paymentId: string; reason?: string}) => {
+    const refundPaymentFn = httpsCallable(functions, 'adminRefundPayment')
+    const result = await refundPaymentFn(params)
+    return result.data as { success: boolean; refundId: string; message: string }
+  },
+  getReviews: async (params?: {status?: string; chefId?: string; sessionId?: string; limit?: number}) => {
+    const getReviewsFn = httpsCallable(functions, 'adminGetReviews')
+    const result = await getReviewsFn(params || {})
+    return result.data as any[]
+  },
+  removeReview: async (params: {reviewId: string; reason?: string}) => {
+    const removeReviewFn = httpsCallable(functions, 'adminRemoveReview')
+    const result = await removeReviewFn(params)
+    return result.data as { success: boolean; message: string }
+  },
+  getVenues: async (params?: {status?: string; limit?: number}) => {
+    const getVenuesFn = httpsCallable(functions, 'adminGetVenues')
+    const result = await getVenuesFn(params || {})
+    return result.data as any[]
+  },
+  getFailedNotifications: async (params?: {limit?: number}) => {
+    const getFailedNotificationsFn = httpsCallable(functions, 'adminGetFailedNotifications')
+    const result = await getFailedNotificationsFn(params || {})
+    return result.data as any[]
+  },
 }
 
 export default {
