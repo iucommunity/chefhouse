@@ -445,6 +445,16 @@ export default function FanProfileSetupPage() {
                   Complete
                 </div>
               )}
+              {isEditMode && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setIsEditMode(false)}
+                  className="text-gray-600"
+                >
+                  <XCircle className="w-4 h-4 mr-2" />
+                  Close
+                </Button>
+              )}
             </div>
           </div>
         </div>

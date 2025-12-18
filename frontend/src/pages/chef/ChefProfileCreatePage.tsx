@@ -686,6 +686,16 @@ export default function ChefProfileCreatePage() {
                   Published
                 </div>
               )}
+              {isEditMode && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setIsEditMode(false)}
+                  className="text-gray-600"
+                >
+                  <XCircle className="w-4 h-4 mr-2" />
+                  Close
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -1067,27 +1077,28 @@ export default function ChefProfileCreatePage() {
             transition={{ delay: 0.7 }}
             className="flex items-center justify-between pt-6 border-t border-gray-200"
           >
-            {!isPublished && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={async () => {
-                  try {
-                    // Auto-save before leaving
-                    await handleSaveDraft()
-                    navigate('/feed')
-                  } catch (error) {
-                    // Error already handled in handleSaveDraft
-                  }
-                }}
-                isLoading={isSaving}
-                disabled={isSaving || isPublishing}
-              >
-                <Save className="h-4 w-4 mr-2" />
-                Save & Close
-              </Button>
-            )}
-            <div className="flex gap-3">
+            <div className="flex items-center gap-3">
+              {!isPublished && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={async () => {
+                    try {
+                      // Auto-save before leaving
+                      await handleSaveDraft()
+                      navigate('/feed')
+                    } catch (error) {
+                      // Error already handled in handleSaveDraft
+                    }
+                  }}
+                  isLoading={isSaving}
+                  disabled={isSaving || isPublishing}
+                >
+                  <Save className="h-4 w-4 mr-2" />
+                  Save & Close
+                </Button>
+              )}
+              <div className="flex-1" />
               <Button
                 type="button"
                 onClick={async () => {
