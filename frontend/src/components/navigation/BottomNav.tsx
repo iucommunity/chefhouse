@@ -8,7 +8,7 @@ export default function BottomNav() {
 
   const navItems = [
     { path: '/', icon: Home, label: 'Home' },
-    { path: '/explore', icon: Compass, label: 'Explore' },
+    { path: '/explore', icon: Compass, label: 'Sessions' },
     { path: '/profile', icon: User, label: 'Profile' },
   ]
 
