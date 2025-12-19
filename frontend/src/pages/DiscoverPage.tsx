@@ -95,6 +95,15 @@ export default function DiscoverPage() {
       }))
 
       console.log(`[People Query] Found ${users.length} users, currentUserId: ${currentUserId}`)
+      console.log(`[People Query] Active filters:`, {
+        role: peopleRoleFilter,
+        city: peopleCityFilter,
+        cuisine: cuisineFilter,
+        chefSessionLevel: chefSessionLevelFilter,
+        chefVerified: chefVerifiedFilter,
+        fanDietary: fanDietaryFilter,
+        fanExperienceType: fanExperienceTypeFilter,
+      })
       console.log(`[People Query] Users:`, users.map((u: any) => ({ id: u.id, role: u.role, email: u.email, status: u.status })))
 
       // Get profiles for each user
@@ -158,6 +167,8 @@ export default function DiscoverPage() {
           }
 
           // Shared cuisine filter (applies to both chefs and fans)
+          // Only apply filter if cuisineFilter has items selected (length > 0)
+          // If empty (length === 0), skip this filter entirely - show all users
           if (cuisineFilter.length > 0) {
             let profileCuisines: string[] = []
             if (user.role === 'chef' && profile) {
@@ -166,13 +177,20 @@ export default function DiscoverPage() {
               profileCuisines = profile.cuisineInterests || []
             }
             
-            const hasMatchingCuisine = cuisineFilter.some(filterCuisine => 
-              profileCuisines.some((cuisine: string) => 
-                cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
+            // Check if user's cuisines match any of the selected filters
+            if (profileCuisines.length > 0) {
+              const hasMatchingCuisine = cuisineFilter.some(filterCuisine => 
+                profileCuisines.some((cuisine: string) => 
+                  cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
+                )
               )
-            )
-            if (!hasMatchingCuisine) return null
+              if (!hasMatchingCuisine) return null
+            } else {
+              // User has no cuisines set, exclude when filter is active (they can't match)
+              return null
+            }
           }
+          // If cuisineFilter.length === 0, this entire block is skipped - all users pass through
 
           // Chef-specific filters
           if (user.role === 'chef' && profile) {
