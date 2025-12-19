@@ -7184,28 +7184,38 @@ export const markAllNotificationsAsRead = onCall(async (request) => {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const unreadNotifications = await db
+    // Get all notifications for the user (not just unread ones)
+    // We'll filter in memory to handle cases where read field might be undefined
+    const allNotifications = await db
       .collection("notifications")
       .where("userId", "==", auth.uid)
-      .where("read", "==", false)
       .get();
 
+    // Filter for unread notifications (read === false or read === undefined)
+    const unreadNotifications = allNotifications.docs.filter((doc) => {
+      const data = doc.data();
+      return data.read === false || data.read === undefined;
+    });
+
+    logger.info(`[markAllNotificationsAsRead] Found ${unreadNotifications.length} unread notifications out of ${allNotifications.docs.length} total`);
+
     const batch = db.batch();
-    unreadNotifications.docs.forEach((doc) => {
+    unreadNotifications.forEach((doc) => {
       batch.update(doc.ref, {
         read: true,
         readAt: admin.firestore.FieldValue.serverTimestamp(),
       });
     });
 
-    if (unreadNotifications.docs.length > 0) {
+    if (unreadNotifications.length > 0) {
       await batch.commit();
+      logger.info(`[markAllNotificationsAsRead] Successfully marked ${unreadNotifications.length} notifications as read`);
     }
 
     return {
       success: true,
-      count: unreadNotifications.docs.length,
-      message: `Marked ${unreadNotifications.docs.length} notification(s) as read`,
+      count: unreadNotifications.length,
+      message: `Marked ${unreadNotifications.length} notification(s) as read`,
     };
   } catch (error: any) {
     logger.error("Mark all notifications as read error", error);
