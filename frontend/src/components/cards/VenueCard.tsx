@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 interface VenueCardProps {
   id: string
   name: string
-  type: string
+  type?: string
   address: {
     city: string
     country: string
@@ -49,7 +49,7 @@ export default function VenueCard({
           />
           <div className="absolute top-3 right-3">
             <span className="px-3 py-1 bg-white/90 backdrop-blur-sm rounded-full text-xs font-medium text-gray-700 capitalize">
-              {type.replace('_', ' ')}
+              {type ? type.replace('_', ' ') : 'Venue'}
             </span>
           </div>
         </div>
@@ -58,7 +58,7 @@ export default function VenueCard({
           <Building2 className="h-16 w-16 text-primary-400" />
           <div className="absolute top-3 right-3">
             <span className="px-3 py-1 bg-white/90 backdrop-blur-sm rounded-full text-xs font-medium text-gray-700 capitalize">
-              {type.replace('_', ' ')}
+              {type ? type.replace('_', ' ') : 'Venue'}
             </span>
           </div>
         </div>
