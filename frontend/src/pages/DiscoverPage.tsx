@@ -10,6 +10,7 @@ import SessionPreviewCard from '../components/cards/SessionPreviewCard'
 import VenueCard from '../components/cards/VenueCard'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
+import MultiSelect from '../components/ui/MultiSelect'
 
 type TabType = 'sessions' | 'venues' | 'people'
 type TimeFilter = 'thisWeek' | 'thisMonth' | 'later' | null
@@ -614,34 +615,29 @@ export default function DiscoverPage() {
                   {(peopleRoleFilter === 'chef' || !peopleRoleFilter) && (
                     <>
                       {/* Chef Cuisine Focus */}
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Cuisine Focus
-                        </label>
-                        <div className="space-y-2 max-h-48 overflow-y-auto">
-                          {[
-                            'Italian', 'French', 'Japanese', 'Chinese', 'Mexican', 
-                            'Thai', 'Indian', 'Mediterranean', 'American', 'Spanish',
-                            'Korean', 'Vietnamese', 'Greek', 'Lebanese', 'Moroccan'
-                          ].map((cuisine) => (
-                            <label key={cuisine} className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={chefCuisineFilter.includes(cuisine)}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setChefCuisineFilter([...chefCuisineFilter, cuisine])
-                                  } else {
-                                    setChefCuisineFilter(chefCuisineFilter.filter(c => c !== cuisine))
-                                  }
-                                }}
-                                className="rounded text-primary-500 focus:ring-primary-500"
-                              />
-                              <span className="text-sm text-gray-700">{cuisine}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
+                      <MultiSelect
+                        label="Cuisine Focus"
+                        placeholder="Select cuisines..."
+                        options={[
+                          { value: 'Italian', label: 'Italian' },
+                          { value: 'French', label: 'French' },
+                          { value: 'Japanese', label: 'Japanese' },
+                          { value: 'Chinese', label: 'Chinese' },
+                          { value: 'Mexican', label: 'Mexican' },
+                          { value: 'Thai', label: 'Thai' },
+                          { value: 'Indian', label: 'Indian' },
+                          { value: 'Mediterranean', label: 'Mediterranean' },
+                          { value: 'American', label: 'American' },
+                          { value: 'Spanish', label: 'Spanish' },
+                          { value: 'Korean', label: 'Korean' },
+                          { value: 'Vietnamese', label: 'Vietnamese' },
+                          { value: 'Greek', label: 'Greek' },
+                          { value: 'Lebanese', label: 'Lebanese' },
+                          { value: 'Moroccan', label: 'Moroccan' },
+                        ]}
+                        selected={chefCuisineFilter}
+                        onChange={setChefCuisineFilter}
+                      />
 
                       {/* Chef Session Level */}
                       <div>
@@ -701,91 +697,65 @@ export default function DiscoverPage() {
                   {(peopleRoleFilter === 'fan' || !peopleRoleFilter) && (
                     <>
                       {/* Fan Cuisine Interests */}
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Cuisine Interests
-                        </label>
-                        <div className="space-y-2 max-h-48 overflow-y-auto">
-                          {[
-                            'Italian', 'French', 'Japanese', 'Chinese', 'Mexican', 
-                            'Thai', 'Indian', 'Mediterranean', 'American', 'Spanish',
-                            'Korean', 'Vietnamese', 'Greek', 'Lebanese', 'Moroccan'
-                          ].map((cuisine) => (
-                            <label key={cuisine} className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={fanCuisineFilter.includes(cuisine)}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setFanCuisineFilter([...fanCuisineFilter, cuisine])
-                                  } else {
-                                    setFanCuisineFilter(fanCuisineFilter.filter(c => c !== cuisine))
-                                  }
-                                }}
-                                className="rounded text-primary-500 focus:ring-primary-500"
-                              />
-                              <span className="text-sm text-gray-700">{cuisine}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
+                      <MultiSelect
+                        label="Cuisine Interests"
+                        placeholder="Select cuisines..."
+                        options={[
+                          { value: 'Italian', label: 'Italian' },
+                          { value: 'French', label: 'French' },
+                          { value: 'Japanese', label: 'Japanese' },
+                          { value: 'Chinese', label: 'Chinese' },
+                          { value: 'Mexican', label: 'Mexican' },
+                          { value: 'Thai', label: 'Thai' },
+                          { value: 'Indian', label: 'Indian' },
+                          { value: 'Mediterranean', label: 'Mediterranean' },
+                          { value: 'American', label: 'American' },
+                          { value: 'Spanish', label: 'Spanish' },
+                          { value: 'Korean', label: 'Korean' },
+                          { value: 'Vietnamese', label: 'Vietnamese' },
+                          { value: 'Greek', label: 'Greek' },
+                          { value: 'Lebanese', label: 'Lebanese' },
+                          { value: 'Moroccan', label: 'Moroccan' },
+                        ]}
+                        selected={fanCuisineFilter}
+                        onChange={setFanCuisineFilter}
+                      />
 
                       {/* Fan Dietary Preferences */}
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Dietary Preferences
-                        </label>
-                        <div className="space-y-2 max-h-48 overflow-y-auto">
-                          {[
-                            'Vegetarian', 'Vegan', 'Gluten-Free', 'Dairy-Free', 
-                            'Halal', 'Kosher', 'Paleo', 'Keto', 'Nut-Free', 'Shellfish-Free'
-                          ].map((dietary) => (
-                            <label key={dietary} className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={fanDietaryFilter.includes(dietary)}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setFanDietaryFilter([...fanDietaryFilter, dietary])
-                                  } else {
-                                    setFanDietaryFilter(fanDietaryFilter.filter(d => d !== dietary))
-                                  }
-                                }}
-                                className="rounded text-primary-500 focus:ring-primary-500"
-                              />
-                              <span className="text-sm text-gray-700">{dietary}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
+                      <MultiSelect
+                        label="Dietary Preferences"
+                        placeholder="Select preferences..."
+                        options={[
+                          { value: 'Vegetarian', label: 'Vegetarian' },
+                          { value: 'Vegan', label: 'Vegan' },
+                          { value: 'Gluten-Free', label: 'Gluten-Free' },
+                          { value: 'Dairy-Free', label: 'Dairy-Free' },
+                          { value: 'Halal', label: 'Halal' },
+                          { value: 'Kosher', label: 'Kosher' },
+                          { value: 'Paleo', label: 'Paleo' },
+                          { value: 'Keto', label: 'Keto' },
+                          { value: 'Nut-Free', label: 'Nut-Free' },
+                          { value: 'Shellfish-Free', label: 'Shellfish-Free' },
+                        ]}
+                        selected={fanDietaryFilter}
+                        onChange={setFanDietaryFilter}
+                      />
 
                       {/* Fan Experience Type Interests */}
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Experience Type
-                        </label>
-                        <div className="space-y-2">
-                          {[
-                            'Tasting', 'Learning', 'Social', 'Workshop', 'Dinner', 'Pop-up'
-                          ].map((type) => (
-                            <label key={type} className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={fanExperienceTypeFilter.includes(type)}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setFanExperienceTypeFilter([...fanExperienceTypeFilter, type])
-                                  } else {
-                                    setFanExperienceTypeFilter(fanExperienceTypeFilter.filter(t => t !== type))
-                                  }
-                                }}
-                                className="rounded text-primary-500 focus:ring-primary-500"
-                              />
-                              <span className="text-sm text-gray-700">{type}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
+                      <MultiSelect
+                        label="Experience Type"
+                        placeholder="Select experience types..."
+                        options={[
+                          { value: 'Tasting', label: 'Tasting' },
+                          { value: 'Learning', label: 'Learning' },
+                          { value: 'Social', label: 'Social' },
+                          { value: 'Workshop', label: 'Workshop' },
+                          { value: 'Dinner', label: 'Dinner' },
+                          { value: 'Pop-up', label: 'Pop-up' },
+                        ]}
+                        selected={fanExperienceTypeFilter}
+                        onChange={setFanExperienceTypeFilter}
+                      />
                     </>
                   )}
                 </div>
