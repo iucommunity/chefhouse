@@ -8,12 +8,14 @@ import { collection, query, where, onSnapshot, orderBy, limit as firestoreLimit 
 import { db } from '../../config/firebase'
 import Button from '../ui/Button'
 import ProfileDropdown from './ProfileDropdown'
+import NotificationsDropdown from './NotificationsDropdown'
 
 export default function MainNav() {
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const isActive = (path: string) => location.pathname === path
 
   const { data: currentUser } = useQuery({
@@ -132,17 +134,23 @@ export default function MainNav() {
 
             {/* Notifications */}
             {currentUser && (
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => navigate('/notifications')}
-                className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative"
-              >
-                <Bell className="h-5 w-5 text-gray-700" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
-                )}
-              </motion.button>
+              <div className="relative">
+                <motion.button
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => setNotificationsOpen(!notificationsOpen)}
+                  className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative"
+                >
+                  <Bell className="h-5 w-5 text-gray-700" />
+                  {unreadCount > 0 && (
+                    <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
+                  )}
+                </motion.button>
+                <NotificationsDropdown
+                  isOpen={notificationsOpen}
+                  onClose={() => setNotificationsOpen(false)}
+                />
+              </div>
             )}
 
             {/* Profile Dropdown */}

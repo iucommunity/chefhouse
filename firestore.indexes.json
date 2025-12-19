@@ -197,16 +197,6 @@
       ]
     },
     {
-      "collectionGroup": "chefProfiles",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "stripeConnectAccountId",
-          "mode": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "reviews",
       "queryScope": "COLLECTION",
       "fields": [
