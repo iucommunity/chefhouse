@@ -3,6 +3,7 @@ import { Toaster } from 'react-hot-toast'
 import Layout from './components/layout/Layout'
 import HomePage from './pages/HomePage'
 import ExplorePage from './pages/ExplorePage'
+import DiscoverPage from './pages/DiscoverPage'
 import FeedPage from './pages/FeedPage'
 import ProfilePage from './pages/ProfilePage'
 import LoginPage from './pages/LoginPage'
@@ -36,6 +37,7 @@ function App() {
         <Route path="/" element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="explore" element={<ExplorePage />} />
+          <Route path="discover" element={<DiscoverPage />} />
           <Route path="feed" element={<FeedPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="saved" element={<SavedSessionsPage />} />

@@ -27,8 +27,7 @@ export default function MainNav() {
   })
 
   const navItems = [
-    { path: '/explore', label: 'Sessions', icon: Compass },
-    { path: '/venues', label: 'Venues', icon: Building2 },
+    { path: '/discover', label: 'Discover', icon: Compass },
     { path: '/messages', label: 'Messages', icon: MessageSquare },
     { path: '/feed', label: 'Feed', icon: Heart },
   ]
