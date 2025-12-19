@@ -6791,74 +6791,141 @@ export const getChats = onCall(async (request) => {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
-    const chatsSnapshot = await db
-      .collection("chats")
-      .where("participants", "array-contains", auth.uid)
-      .orderBy("updatedAt", "desc")
-      .limit(50)
-      .get();
+    let chatsSnapshot;
+    try {
+      chatsSnapshot = await db
+        .collection("chats")
+        .where("participants", "array-contains", auth.uid)
+        .orderBy("updatedAt", "desc")
+        .limit(50)
+        .get();
+    } catch (queryError: any) {
+      logger.error("Firestore query error in getChats", {
+        error: queryError.message,
+        code: queryError.code,
+        details: queryError.details,
+      });
+      // If it's an index error, provide helpful message
+      if (queryError.message && queryError.message.includes("index")) {
+        throw new HttpsError(
+          "failed-precondition",
+          `Firestore index required. Please create a composite index for the 'chats' collection with fields: participants (array-contains) and updatedAt (descending). Error: ${queryError.message}`
+        );
+      }
+      throw queryError;
+    }
 
     const chats = await Promise.all(
       chatsSnapshot.docs.map(async (doc) => {
-        const chatData = doc.data() as ChatData;
-        const otherUserId = chatData.participants.find((id) => id !== auth.uid)!;
+        try {
+          const chatData = doc.data() as ChatData;
+          
+          // Validate chat data
+          if (!chatData.participants || !Array.isArray(chatData.participants) || chatData.participants.length < 2) {
+            logger.warn(`Chat ${doc.id} has invalid participants`, chatData);
+            return null;
+          }
 
-        // Verify connection is still accepted
-        const connectionSnapshot = await db
-          .collection("connections")
-          .where("fromUserId", "in", [auth.uid, otherUserId])
-          .where("toUserId", "in", [auth.uid, otherUserId])
-          .where("status", "==", "accepted")
-          .limit(1)
-          .get();
+          const otherUserId = chatData.participants.find((id) => id !== auth.uid);
+          if (!otherUserId) {
+            logger.warn(`Chat ${doc.id} does not contain other user`, { participants: chatData.participants, authUid: auth.uid });
+            return null;
+          }
 
-        if (connectionSnapshot.empty) {
-          return null; // Connection no longer accepted
-        }
+          // Verify connection is still accepted
+          // Query both directions since connection can be from->to or to->from
+          const connectionQuery1 = db
+            .collection("connections")
+            .where("fromUserId", "==", auth.uid)
+            .where("toUserId", "==", otherUserId)
+            .where("status", "==", "accepted")
+            .limit(1);
+          
+          const connectionQuery2 = db
+            .collection("connections")
+            .where("fromUserId", "==", otherUserId)
+            .where("toUserId", "==", auth.uid)
+            .where("status", "==", "accepted")
+            .limit(1);
 
-        // Get other user's profile
-        const userDoc = await db.collection("users").doc(otherUserId).get();
-        let otherUser: any = null;
-        if (userDoc.exists) {
-          const userData = userDoc.data() as UserData;
-          otherUser = {
-            id: otherUserId,
-            email: userData.email,
-            role: userData.role,
-          };
+          const [snapshot1, snapshot2] = await Promise.all([
+            connectionQuery1.get(),
+            connectionQuery2.get()
+          ]);
 
-          if (userData.role === "chef") {
-            const chefProfile = await db.collection("chefProfiles").doc(otherUserId).get();
-            if (chefProfile.exists) {
-              const profileData = chefProfile.data();
-              otherUser.name = profileData?.fullName;
-              otherUser.avatar = profileData?.avatarUrl;
-            }
-          } else {
-            const fanProfile = await db.collection("fanProfiles").doc(otherUserId).get();
-            if (fanProfile.exists) {
-              const profileData = fanProfile.data();
-              otherUser.name = profileData?.displayName;
-              otherUser.avatar = profileData?.photoURL;
+          if (snapshot1.empty && snapshot2.empty) {
+            return null; // Connection no longer accepted
+          }
+
+          // Get other user's profile
+          const userDoc = await db.collection("users").doc(otherUserId).get();
+          let otherUser: any = null;
+          if (userDoc.exists) {
+            const userData = userDoc.data() as UserData;
+            otherUser = {
+              id: otherUserId,
+              email: userData.email || null,
+              role: userData.role || null,
+            };
+
+            if (userData.role === "chef") {
+              const chefProfile = await db.collection("chefProfiles").doc(otherUserId).get();
+              if (chefProfile.exists) {
+                const profileData = chefProfile.data();
+                otherUser.name = profileData?.fullName || null;
+                otherUser.avatar = profileData?.avatarUrl || null;
+              }
+            } else if (userData.role === "fan") {
+              const fanProfile = await db.collection("fanProfiles").doc(otherUserId).get();
+              if (fanProfile.exists) {
+                const profileData = fanProfile.data();
+                otherUser.name = profileData?.displayName || null;
+                otherUser.avatar = profileData?.photoURL || null;
+              }
             }
           }
-        }
 
-        return {
-          id: doc.id,
-          ...chatData,
-          otherUser,
-          updatedAt: chatData.updatedAt?.seconds ? {seconds: chatData.updatedAt.seconds, nanoseconds: chatData.updatedAt.nanoseconds} : chatData.updatedAt,
-          createdAt: chatData.createdAt?.seconds ? {seconds: chatData.createdAt.seconds, nanoseconds: chatData.createdAt.nanoseconds} : chatData.createdAt,
-        };
+          // Serialize timestamps and lastMessage
+          const result: any = {
+            id: doc.id,
+            participants: chatData.participants,
+            connectionId: chatData.connectionId || null,
+            otherUser,
+            updatedAt: chatData.updatedAt?.seconds ? {seconds: chatData.updatedAt.seconds, nanoseconds: chatData.updatedAt.nanoseconds} : null,
+            createdAt: chatData.createdAt?.seconds ? {seconds: chatData.createdAt.seconds, nanoseconds: chatData.createdAt.nanoseconds} : null,
+          };
+
+          // Include lastMessage if it exists
+          if (chatData.lastMessage) {
+            result.lastMessage = {
+              text: chatData.lastMessage.text || null,
+              senderId: chatData.lastMessage.senderId || null,
+              createdAt: chatData.lastMessage.createdAt?.seconds ? {seconds: chatData.lastMessage.createdAt.seconds, nanoseconds: chatData.lastMessage.createdAt.nanoseconds} : null,
+            };
+          }
+
+          return result;
+        } catch (error: any) {
+          logger.error(`Error processing chat ${doc.id}:`, error);
+          return null; // Skip this chat if there's an error
+        }
       })
     );
 
     return chats.filter((chat) => chat !== null);
   } catch (error: any) {
-    logger.error("Get chats error", error);
+    logger.error("Get chats error", {
+      error: error.message,
+      stack: error.stack,
+      code: error.code,
+      details: error.details,
+    });
     if (error instanceof HttpsError) {
       throw error;
+    }
+    // Check if it's a Firestore index error
+    if (error.message && error.message.includes("index")) {
+      throw new HttpsError("failed-precondition", `Firestore index required. Please create an index for chats collection with fields: participants (array-contains) and updatedAt (descending). Error: ${error.message}`);
     }
     throw new HttpsError("internal", error.message || "Failed to get chats");
   }
@@ -7223,5 +7290,144 @@ export const markAllNotificationsAsRead = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to mark all notifications as read");
+  }
+});
+
+/**
+ * Get or create chat for a connection
+ */
+export const getOrCreateChat = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {connectionId} = request.data as {connectionId: string};
+    if (!connectionId) {
+      throw new HttpsError("invalid-argument", "Connection ID is required");
+    }
+
+    // Get connection
+    const connectionDoc = await db.collection("connections").doc(connectionId).get();
+    if (!connectionDoc.exists) {
+      throw new HttpsError("not-found", "Connection not found");
+    }
+
+    const connectionData = connectionDoc.data() as ConnectionData;
+    
+    // Verify user is part of this connection
+    if (connectionData.fromUserId !== auth.uid && connectionData.toUserId !== auth.uid) {
+      throw new HttpsError("permission-denied", "You are not part of this connection");
+    }
+
+    // Verify connection is accepted
+    if (connectionData.status !== "accepted") {
+      throw new HttpsError("failed-precondition", "Connection must be accepted to chat");
+    }
+
+    // Check if chat already exists
+    const participants = [connectionData.fromUserId, connectionData.toUserId].sort();
+    const existingChats = await db
+      .collection("chats")
+      .where("connectionId", "==", connectionId)
+      .limit(1)
+      .get();
+
+    if (!existingChats.empty) {
+      const chatDoc = existingChats.docs[0];
+      const chatData = chatDoc.data() as ChatData;
+      
+      // Get other user's profile
+      const otherUserId = chatData.participants.find((id) => id !== auth.uid)!;
+      const userDoc = await db.collection("users").doc(otherUserId).get();
+      let otherUser: any = null;
+      if (userDoc.exists) {
+        const userData = userDoc.data() as UserData;
+        otherUser = {
+          id: otherUserId,
+          email: userData.email,
+          role: userData.role,
+        };
+
+        if (userData.role === "chef") {
+          const chefProfile = await db.collection("chefProfiles").doc(otherUserId).get();
+          if (chefProfile.exists) {
+            const profileData = chefProfile.data();
+            otherUser.name = profileData?.fullName;
+            otherUser.avatar = profileData?.avatarUrl;
+          }
+        } else {
+          const fanProfile = await db.collection("fanProfiles").doc(otherUserId).get();
+          if (fanProfile.exists) {
+            const profileData = fanProfile.data();
+            otherUser.name = profileData?.displayName;
+            otherUser.avatar = profileData?.photoURL;
+          }
+        }
+      }
+
+      return {
+        id: chatDoc.id,
+        ...chatData,
+        otherUser,
+        updatedAt: chatData.updatedAt?.seconds ? {seconds: chatData.updatedAt.seconds, nanoseconds: chatData.updatedAt.nanoseconds} : chatData.updatedAt,
+        createdAt: chatData.createdAt?.seconds ? {seconds: chatData.createdAt.seconds, nanoseconds: chatData.createdAt.nanoseconds} : chatData.createdAt,
+      };
+    }
+
+    // Create new chat
+    const now = admin.firestore.Timestamp.now();
+    const chatRef = db.collection("chats").doc();
+    const chatData: ChatData = {
+      participants,
+      connectionId: connectionDoc.id,
+      updatedAt: now,
+      createdAt: now,
+    };
+    await chatRef.set(chatData);
+
+    // Get other user's profile
+    const otherUserId = participants.find((id) => id !== auth.uid)!;
+    const userDoc = await db.collection("users").doc(otherUserId).get();
+    let otherUser: any = null;
+    if (userDoc.exists) {
+      const userData = userDoc.data() as UserData;
+      otherUser = {
+        id: otherUserId,
+        email: userData.email,
+        role: userData.role,
+      };
+
+      if (userData.role === "chef") {
+        const chefProfile = await db.collection("chefProfiles").doc(otherUserId).get();
+        if (chefProfile.exists) {
+          const profileData = chefProfile.data();
+          otherUser.name = profileData?.fullName;
+          otherUser.avatar = profileData?.avatarUrl;
+        }
+      } else {
+        const fanProfile = await db.collection("fanProfiles").doc(otherUserId).get();
+        if (fanProfile.exists) {
+          const profileData = fanProfile.data();
+          otherUser.name = profileData?.displayName;
+          otherUser.avatar = profileData?.photoURL;
+        }
+      }
+    }
+
+    return {
+      id: chatRef.id,
+      ...chatData,
+      otherUser,
+      updatedAt: chatData.updatedAt?.seconds ? {seconds: chatData.updatedAt.seconds, nanoseconds: chatData.updatedAt.nanoseconds} : chatData.updatedAt,
+      createdAt: chatData.createdAt?.seconds ? {seconds: chatData.createdAt.seconds, nanoseconds: chatData.createdAt.nanoseconds} : chatData.createdAt,
+    };
+  } catch (error: any) {
+    logger.error("Get or create chat error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get or create chat");
   }
 });

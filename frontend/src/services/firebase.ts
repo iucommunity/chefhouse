@@ -323,6 +323,11 @@ export const messagingService = {
     const result = await getChatsFn({})
     return result.data as any[]
   },
+  getOrCreateChat: async (connectionId: string) => {
+    const getOrCreateChatFn = httpsCallable(functions, 'getOrCreateChat')
+    const result = await getOrCreateChatFn({ connectionId })
+    return result.data as any
+  },
   getMessages: async (chatId: string, limit?: number) => {
     const getMessagesFn = httpsCallable(functions, 'getMessages')
     const result = await getMessagesFn({ chatId, limit })

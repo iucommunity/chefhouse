@@ -209,6 +209,7 @@ export default function MessagesPage() {
             <ConnectionsTab
               connections={filteredConnections}
               isLoading={connectionsLoading}
+              chats={chats}
             />
           )}
           {activeTab === 'requests' && (
@@ -308,9 +309,11 @@ function ChatsTab({ chats, isLoading }: { chats: any[] | undefined; isLoading: b
 function ConnectionsTab({
   connections,
   isLoading,
+  chats,
 }: {
   connections: any[] | undefined
   isLoading: boolean
+  chats?: any[]
 }) {
   const navigate = useNavigate()
 
@@ -340,12 +343,29 @@ function ConnectionsTab({
   return (
     <div className="space-y-2">
       {connections.map((conn: any) => {
-        const chat = null // We'd need to find the chat for this connection
+        // Find the chat for this connection
+        const chat = chats?.find((c: any) => c.connectionId === conn.id)
+        
         return (
           <motion.div
             key={conn.id}
             whileHover={{ scale: 1.01 }}
-            className="bg-white rounded-xl shadow-sm p-4 hover:shadow-md transition-all"
+            className="bg-white rounded-xl shadow-sm p-4 hover:shadow-md transition-all cursor-pointer"
+            onClick={async () => {
+              // Navigate directly to chat if it exists
+              if (chat) {
+                navigate(`/messages/${chat.id}`)
+              } else {
+                // Get or create chat for this connection
+                try {
+                  const newChat = await messagingService.getOrCreateChat(conn.id)
+                  navigate(`/messages/${newChat.id}`)
+                } catch (error: any) {
+                  console.error('Failed to get or create chat:', error)
+                  toast.error(error.message || 'Failed to start chat')
+                }
+              }
+            }}
           >
             <div className="flex items-center gap-4">
               {/* Avatar */}
@@ -367,31 +387,13 @@ function ConnectionsTab({
 
               {/* Connection Info */}
               <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between mb-1">
-                  <h3 className="font-semibold text-gray-900">
-                    {conn.otherUser?.name || conn.otherUser?.email || 'Unknown User'}
-                  </h3>
-                  <span className="text-xs text-gray-500 capitalize">
-                    {conn.connectionType?.replace('_', ' ')}
-                  </span>
-                </div>
+                <h3 className="font-semibold text-gray-900 mb-1">
+                  {conn.otherUser?.name || conn.otherUser?.email || 'Unknown User'}
+                </h3>
                 <p className="text-sm text-gray-600 capitalize">
                   {conn.otherUser?.role}
                 </p>
               </div>
-
-              {/* Message Button */}
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  // Find or create chat for this connection
-                  // For now, navigate to messages and we'll handle chat creation there
-                  navigate(`/messages?connectionId=${conn.id}`)
-                }}
-              >
-                Message
-              </Button>
             </div>
           </motion.div>
         )
