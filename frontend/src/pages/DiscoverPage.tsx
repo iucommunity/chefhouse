@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Compass, Calendar, Building2, Users, Filter, Search, ChefHat, User } from 'lucide-react'
+import { Calendar, Building2, Users, Search, ChefHat, User } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { sessionService, venueService, chefProfileService, fanProfileService } from '../services/firebase'
 import { db, auth } from '../config/firebase'
@@ -376,11 +376,7 @@ export default function DiscoverPage() {
             className="w-64 flex-shrink-0"
           >
             <div className="bg-white rounded-xl shadow-sm p-6 sticky top-24">
-              <div className="flex items-center justify-between mb-6">
-                <div className="flex items-center gap-2">
-                  <Filter className="h-5 w-5 text-gray-600" />
-                  <h3 className="font-semibold text-gray-900">Filters</h3>
-                </div>
+              <div className="flex items-center justify-end">
                 {activeTab === 'sessions' && hasActiveSessionFilters && (
                   <Button
                     variant="ghost"
@@ -829,7 +825,17 @@ function VenuesTab({ venues, isLoading }: { venues: any[] | undefined; isLoading
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
       {venues.map((venue: any) => (
-        <VenueCard key={venue.id} venue={venue} />
+        <VenueCard
+          key={venue.id}
+          id={venue.id}
+          name={venue.name}
+          type={venue.type}
+          address={venue.address}
+          capacity={venue.capacity}
+          amenities={venue.amenities}
+          description={venue.description}
+          images={venue.images}
+        />
       ))}
     </div>
   )
