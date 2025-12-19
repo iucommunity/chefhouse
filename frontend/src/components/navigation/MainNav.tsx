@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, Building2, MessageSquare } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { auth } from '../../config/firebase'
 import { collection, query, where, onSnapshot, orderBy, limit as firestoreLimit } from 'firebase/firestore'
@@ -32,6 +32,8 @@ export default function MainNav() {
 
   // Get unread notifications count
   const [unreadCount, setUnreadCount] = useState(0)
+  const [realtimeWorking, setRealtimeWorking] = useState(false)
+  const lastBackendCountRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (!currentUser?.uid) {
@@ -48,12 +50,13 @@ export default function MainNav() {
         const { notificationService } = await import('../../services/firebase')
         const notifications = await notificationService.getNotifications({ limit: 100 })
         const unread = notifications.filter((n: any) => n.read === false || n.read === undefined).length
+        lastBackendCountRef.current = unread
         setUnreadCount(unread)
         console.log('[MainNav] Backend unread count:', unread, 'Total notifications:', notifications.length)
         return unread
       } catch (error) {
         console.error('[MainNav] Backend query error:', error)
-        return 0
+        return null
       }
     }
 
@@ -70,15 +73,25 @@ export default function MainNav() {
       notificationsQuery,
       (snapshot) => {
         const count = snapshot.size
-        console.log('[MainNav] Real-time unread count:', count, 'User ID:', currentUser.uid)
+        console.log('[MainNav] Real-time unread count:', count, 'User ID:', currentUser.uid, 'Backend count:', lastBackendCountRef.current)
+        
+        // If real-time returns 0 but backend found unread notifications, don't trust real-time
+        if (count === 0 && lastBackendCountRef.current !== null && lastBackendCountRef.current > 0) {
+          console.warn('[MainNav] Real-time returned 0 but backend shows', lastBackendCountRef.current, 'unread. Ignoring real-time result.')
+          // Keep using backend count, don't update
+          return
+        }
+        
+        // Real-time is working correctly
+        setRealtimeWorking(true)
+        setUnreadCount(count)
+        console.log('[MainNav] Using real-time count:', count)
+        
         // Log first few notification IDs for debugging
         if (count > 0) {
           console.log('[MainNav] Unread notification IDs:', snapshot.docs.slice(0, 3).map(doc => doc.id))
-        } else {
-          console.log('[MainNav] No unread notifications found in real-time query')
         }
-        // Only update if we got a valid count (don't overwrite with 0 if real-time is failing)
-        setUnreadCount(count)
+        
         // Clear fallback if real-time listener is working
         if (fallbackTimeout) {
           clearInterval(fallbackTimeout)
@@ -106,7 +119,13 @@ export default function MainNav() {
     )
 
     // Also do an initial backend check to ensure we have a count
-    getUnreadCountViaBackend()
+    getUnreadCountViaBackend().then((count) => {
+      if (count !== null && count > 0) {
+        console.log('[MainNav] Initial backend check found', count, 'unread notifications')
+        // If backend found unread, we'll use it until real-time proves it's working
+        setRealtimeWorking(false)
+      }
+    })
 
     return () => {
       if (unsubscribe) unsubscribe()
