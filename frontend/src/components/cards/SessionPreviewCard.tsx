@@ -130,29 +130,31 @@ export default function SessionPreviewCard({
         {/* Content */}
         <div className="p-5">
           {/* Chef Info */}
-          <div className="flex items-center gap-3 mb-3">
-            {chef.avatarUrl ? (
-              <img
-                src={chef.avatarUrl}
-                alt={chef.fullName}
-                className="w-8 h-8 rounded-full object-cover"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center">
-                <ChefHat className="h-4 w-4 text-primary-500" />
-              </div>
-            )}
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-gray-900 truncate">
-                {chef.fullName}
-              </p>
-              {chef.chefTitle && (
-                <p className="text-xs text-gray-500 truncate">
-                  {chef.chefTitle}
-                </p>
+          {chef && (
+            <div className="flex items-center gap-3 mb-3">
+              {chef.avatarUrl ? (
+                <img
+                  src={chef.avatarUrl}
+                  alt={chef.fullName}
+                  className="w-8 h-8 rounded-full object-cover"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center">
+                  <ChefHat className="h-4 w-4 text-primary-500" />
+                </div>
               )}
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-900 truncate">
+                  {chef.fullName || 'Chef'}
+                </p>
+                {chef.chefTitle && (
+                  <p className="text-xs text-gray-500 truncate">
+                    {chef.chefTitle}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Title */}
           <h3 className="text-lg font-heading font-bold text-gray-900 mb-2 line-clamp-2">

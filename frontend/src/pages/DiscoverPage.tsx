@@ -424,7 +424,31 @@ function SessionsTab({ sessions, isLoading }: { sessions: any[] | undefined; isL
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
       {sessions.map((session: any) => (
-        <SessionPreviewCard key={session.id} session={session} />
+        <SessionPreviewCard
+          key={session.id}
+          id={session.id}
+          title={session.title}
+          purposeStatement={session.purposeStatement}
+          category={session.category}
+          startDate={session.startDate}
+          duration={session.duration}
+          locationType={session.locationType}
+          address={session.address}
+          maxGuests={session.maxGuests}
+          price={session.price}
+          currency={session.currency}
+          isFree={session.isFree}
+          imageUrl={session.imageUrl}
+          chef={session.chef || {
+            id: session.chefId || '',
+            fullName: 'Chef',
+            chefTitle: undefined,
+            avatarUrl: undefined,
+          }}
+          attendeeCount={session.attendeeCount}
+          remainingSeats={session.remainingSeats}
+          isFull={session.isFull}
+        />
       ))}
     </div>
   )
