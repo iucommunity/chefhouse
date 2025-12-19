@@ -94,6 +94,9 @@ export default function DiscoverPage() {
         ...doc.data(),
       }))
 
+      console.log(`[People Query] Found ${users.length} users, currentUserId: ${currentUserId}`)
+      console.log(`[People Query] Users:`, users.map((u: any) => ({ id: u.id, role: u.role, email: u.email, status: u.status })))
+
       // Get profiles for each user
       const peopleWithProfiles = await Promise.all(
         users.map(async (user: any) => {
@@ -130,13 +133,17 @@ export default function DiscoverPage() {
           } else if (user.role === 'fan') {
             try {
               profile = await fanProfileService.getProfile(user.id)
-              if (profile && profile.profileCompleted) {
+              if (profile) {
                 location = profile?.location
+                // Show fans with profiles, even if not completed
+                // This allows discovery of fans who have started their profile
               } else {
-                return null // Skip incomplete fan profiles
+                console.log(`Fan profile is null for user ${user.id}`)
+                return null // No profile at all
               }
-            } catch (e) {
-              // Profile doesn't exist
+            } catch (e: any) {
+              // Profile doesn't exist or error fetching
+              console.log(`Fan profile error for user ${user.id} (${user.email}):`, e?.message || 'Profile not found', e)
               return null
             }
           }
@@ -216,7 +223,9 @@ export default function DiscoverPage() {
         })
       )
 
-      return peopleWithProfiles.filter((p: any) => p !== null && p.profile !== null)
+      const filtered = peopleWithProfiles.filter((p: any) => p !== null && p.profile !== null)
+      console.log(`[People Query] After filtering: ${filtered.length} people`, filtered.map((p: any) => ({ id: p.id, role: p.role, email: p.email })))
+      return filtered
     },
     enabled: activeTab === 'people',
   })
