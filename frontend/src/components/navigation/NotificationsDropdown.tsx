@@ -40,13 +40,21 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
 
   const markAllAsReadMutation = useMutation({
     mutationFn: async () => {
-      return await notificationService.markAllAsRead()
+      const result = await notificationService.markAllAsRead()
+      console.log('[NotificationsDropdown] Mark all as read result:', result)
+      return result
     },
-    onSuccess: async () => {
+    onSuccess: async (data) => {
+      console.log('[NotificationsDropdown] Mark all as read success:', data)
       // Immediately refetch notifications to update the UI
       await refetch()
+      // Also invalidate queries to ensure MainNav updates
+      queryClient.invalidateQueries({ queryKey: ['notifications', currentUser?.uid] })
       // The real-time listener in MainNav will automatically update the unread count
       // when Firestore documents are updated (since it queries for read == false)
+    },
+    onError: (error) => {
+      console.error('[NotificationsDropdown] Mark all as read error:', error)
     },
   })
 
@@ -130,12 +138,18 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => markAllAsReadMutation.mutate()}
+                  onClick={async () => {
+                    try {
+                      await markAllAsReadMutation.mutateAsync()
+                    } catch (error) {
+                      console.error('[NotificationsDropdown] Failed to mark all as read:', error)
+                    }
+                  }}
                   disabled={markAllAsReadMutation.isPending}
                   className="text-xs"
                 >
                   <CheckCheck className="h-3 w-3 mr-1" />
-                  Mark all read
+                  {markAllAsReadMutation.isPending ? 'Marking...' : 'Mark all read'}
                 </Button>
               )}
               <button

@@ -39,6 +39,25 @@ export default function MainNav() {
       return
     }
 
+    let unsubscribe: (() => void) | null = null
+    let fallbackTimeout: NodeJS.Timeout | null = null
+
+    // Function to get unread count via backend (fallback)
+    const getUnreadCountViaBackend = async () => {
+      try {
+        const { notificationService } = await import('../../services/firebase')
+        const notifications = await notificationService.getNotifications({ limit: 100 })
+        const unread = notifications.filter((n: any) => n.read === false || n.read === undefined).length
+        setUnreadCount(unread)
+        console.log('[MainNav] Backend unread count:', unread, 'Total notifications:', notifications.length)
+        return unread
+      } catch (error) {
+        console.error('[MainNav] Backend query error:', error)
+        return 0
+      }
+    }
+
+    // Try real-time listener first
     const notificationsQuery = query(
       collection(db, 'notifications'),
       where('userId', '==', currentUser.uid),
@@ -47,23 +66,52 @@ export default function MainNav() {
       firestoreLimit(100)
     )
 
-    const unsubscribe = onSnapshot(
+    unsubscribe = onSnapshot(
       notificationsQuery,
       (snapshot) => {
-        setUnreadCount(snapshot.size)
-      },
-      (error) => {
-        // If index error, just log it and set count to 0 to avoid blocking UI
-        if (error.code === 'failed-precondition') {
-          console.warn('Firestore index not ready yet, unread count will update once index is built')
-          setUnreadCount(0)
+        const count = snapshot.size
+        console.log('[MainNav] Real-time unread count:', count, 'User ID:', currentUser.uid)
+        // Log first few notification IDs for debugging
+        if (count > 0) {
+          console.log('[MainNav] Unread notification IDs:', snapshot.docs.slice(0, 3).map(doc => doc.id))
         } else {
-          console.error('Error listening to notifications:', error)
+          console.log('[MainNav] No unread notifications found in real-time query')
+        }
+        // Only update if we got a valid count (don't overwrite with 0 if real-time is failing)
+        setUnreadCount(count)
+        // Clear fallback if real-time listener is working
+        if (fallbackTimeout) {
+          clearInterval(fallbackTimeout)
+          fallbackTimeout = null
+        }
+      },
+      async (error) => {
+        console.error('[MainNav] Real-time listener error:', error.code, error.message)
+        // If index error, use fallback to query via backend
+        if (error.code === 'failed-precondition' || error.code === 'unavailable') {
+          console.warn('[MainNav] Firestore index not ready, using fallback query')
+          await getUnreadCountViaBackend()
+          
+          // Set up periodic fallback check every 30 seconds until real-time works
+          fallbackTimeout = setInterval(async () => {
+            await getUnreadCountViaBackend()
+          }, 30000)
+        } else {
+          // For other errors, still try backend as fallback
+          console.warn('[MainNav] Using backend fallback due to error')
+          await getUnreadCountViaBackend()
+          // Don't set count to 0 on error - keep using backend fallback
         }
       }
     )
 
-    return () => unsubscribe()
+    // Also do an initial backend check to ensure we have a count
+    getUnreadCountViaBackend()
+
+    return () => {
+      if (unsubscribe) unsubscribe()
+      if (fallbackTimeout) clearInterval(fallbackTimeout)
+    }
   }, [currentUser?.uid])
 
   const navItems = [
@@ -147,10 +195,14 @@ export default function MainNav() {
                   onClick={() => setNotificationsOpen(!notificationsOpen)}
                   className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative"
                 >
-                  <Bell className="h-5 w-5 text-gray-700" />
-                  {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
-                  )}
+                <Bell className="h-5 w-5 text-gray-700" />
+                {unreadCount > 0 && (
+                  <motion.span
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"
+                  ></motion.span>
+                )}
                 </motion.button>
                 <NotificationsDropdown
                   isOpen={notificationsOpen}
