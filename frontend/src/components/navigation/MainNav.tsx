@@ -29,6 +29,7 @@ export default function MainNav() {
   const navItems = [
     { path: '/explore', label: 'Sessions', icon: Compass },
     { path: '/venues', label: 'Venues', icon: Building2 },
+    { path: '/messages', label: 'Messages', icon: MessageSquare },
     { path: '/feed', label: 'Feed', icon: Heart },
   ]
 
@@ -57,6 +58,10 @@ export default function MainNav() {
           <div className="hidden lg:flex items-center gap-8 flex-1 justify-center">
             {navItems.map((item) => {
               const Icon = item.icon
+              // Only show Messages if user is logged in
+              if (item.path === '/messages' && !currentUser) {
+                return null
+              }
               return (
                 <Link
                   key={item.path}
@@ -93,18 +98,6 @@ export default function MainNav() {
             >
               <Search className="h-5 w-5 text-gray-700" />
             </motion.button>
-
-            {/* Messages */}
-            {currentUser && (
-              <Link
-                to="/messages"
-                className={`p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative ${
-                  isActive('/messages') ? 'bg-primary-50' : ''
-                }`}
-              >
-                <MessageSquare className={`h-5 w-5 ${isActive('/messages') ? 'text-primary-500' : 'text-gray-700'}`} />
-              </Link>
-            )}
 
             {/* Notifications */}
             <motion.button
@@ -186,6 +179,10 @@ export default function MainNav() {
               <div className="py-4 space-y-2">
                 {navItems.map((item) => {
                   const Icon = item.icon
+                  // Only show Messages if user is logged in
+                  if (item.path === '/messages' && !currentUser) {
+                    return null
+                  }
                   return (
                     <Link
                       key={item.path}
