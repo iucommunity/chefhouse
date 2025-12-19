@@ -76,15 +76,17 @@ export default function MainNav() {
         console.log('[MainNav] Real-time unread count:', count, 'User ID:', currentUser.uid, 'Backend count:', lastBackendCountRef.current)
         
         // If real-time returns 0 but backend found unread notifications, don't trust real-time
-        if (count === 0 && lastBackendCountRef.current !== null && lastBackendCountRef.current > 0) {
+        // UNLESS real-time has been working (meaning it's reliable)
+        if (count === 0 && lastBackendCountRef.current !== null && lastBackendCountRef.current > 0 && !realtimeWorking) {
           console.warn('[MainNav] Real-time returned 0 but backend shows', lastBackendCountRef.current, 'unread. Ignoring real-time result.')
           // Keep using backend count, don't update
           return
         }
         
-        // Real-time is working correctly
+        // Real-time is working correctly - always trust it when it's been working
         setRealtimeWorking(true)
         setUnreadCount(count)
+        lastBackendCountRef.current = count // Update ref to match real-time
         console.log('[MainNav] Using real-time count:', count)
         
         // Log first few notification IDs for debugging
@@ -127,9 +129,29 @@ export default function MainNav() {
       }
     })
 
+    // Listen for custom event when notifications are updated
+    const handleNotificationsUpdated = () => {
+      console.log('[MainNav] Notifications updated event received, refreshing count')
+      // Wait a bit for Firestore to update, then refresh
+      setTimeout(() => {
+        getUnreadCountViaBackend().then((count) => {
+          // Also update the ref so real-time listener knows the new state
+          if (count !== null) {
+            lastBackendCountRef.current = count
+            // If count is 0, we should trust real-time from now on
+            if (count === 0) {
+              setRealtimeWorking(true)
+            }
+          }
+        })
+      }, 500)
+    }
+    window.addEventListener('notificationsUpdated', handleNotificationsUpdated)
+
     return () => {
       if (unsubscribe) unsubscribe()
       if (fallbackTimeout) clearInterval(fallbackTimeout)
+      window.removeEventListener('notificationsUpdated', handleNotificationsUpdated)
     }
   }, [currentUser?.uid])
 

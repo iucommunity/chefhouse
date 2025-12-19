@@ -32,9 +32,13 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
     mutationFn: async (notificationId: string) => {
       return await notificationService.markAsRead(notificationId)
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', currentUser?.uid] })
-      queryClient.invalidateQueries({ queryKey: ['unreadNotificationsCount', currentUser?.uid] })
+    onSuccess: async () => {
+      // Immediately refetch notifications to update the UI
+      await refetch()
+      // Invalidate all notification-related queries to ensure MainNav updates
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      // Dispatch custom event to notify MainNav
+      window.dispatchEvent(new CustomEvent('notificationsUpdated'))
     },
   })
 
@@ -48,10 +52,13 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
       console.log('[NotificationsDropdown] Mark all as read success:', data)
       // Immediately refetch notifications to update the UI
       await refetch()
-      // Also invalidate queries to ensure MainNav updates
-      queryClient.invalidateQueries({ queryKey: ['notifications', currentUser?.uid] })
-      // The real-time listener in MainNav will automatically update the unread count
-      // when Firestore documents are updated (since it queries for read == false)
+      // Invalidate all notification-related queries to ensure MainNav updates
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      // Force a refetch of notifications to update MainNav's unread count
+      await queryClient.refetchQueries({ queryKey: ['notifications'] })
+      // The real-time listener in MainNav should update, but we also trigger a manual check
+      // by dispatching a custom event that MainNav can listen to
+      window.dispatchEvent(new CustomEvent('notificationsUpdated'))
     },
     onError: (error) => {
       console.error('[NotificationsDropdown] Mark all as read error:', error)
