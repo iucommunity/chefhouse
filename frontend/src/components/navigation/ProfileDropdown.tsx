@@ -47,28 +47,31 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
     enabled: !!(currentUser as any)?.uid,
   })
 
-  const role = (userData as any)?.role || 'fan'
+  const role = (userData as any)?.role
   const userId = (currentUser as any)?.uid
+  const isChef = role === 'chef'
+  const isFan = role === 'fan'
+  const isAdmin = role === 'admin'
 
   // Get chef profile for name and avatar if chef
   const { data: chefProfile } = useQuery({
     queryKey: ['chefProfile', userId],
     queryFn: async () => {
-      if (!userId || role !== 'chef') return null
+      if (!userId || !isChef) return null
       try {
         return await chefProfileService.getProfile(userId)
       } catch {
         return null
       }
     },
-    enabled: !!userId && role === 'chef',
+    enabled: !!userId && !!userData && isChef,
   })
 
-  // Get fan profile for name and avatar if fan (skip for admin)
+  // Get fan profile for name and avatar if fan (skip for admin and chef)
   const { data: fanProfile } = useQuery({
     queryKey: ['fanProfile', userId],
     queryFn: async () => {
-      if (!userId || role !== 'fan') return null
+      if (!userId || !isFan) return null
       try {
         // Backend will use auth.uid if fanId matches current user
         return await fanProfileService.getProfile(userId)
@@ -78,7 +81,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
         return null
       }
     },
-    enabled: !!userId && role === 'fan',
+    enabled: !!userId && !!userData && isFan,
   })
 
   // Get user name and avatar based on role
@@ -127,7 +130,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
   }
 
   const menuItems = [
-    ...(role === 'admin' ? [{
+    ...(isAdmin ? [{
       label: 'Admin Dashboard',
       icon: Shield,
       onClick: () => {
@@ -140,11 +143,11 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
       label: 'Settings',
       icon: Settings,
       onClick: () => {
-        if (role === 'chef') {
+        if (isChef) {
           navigate('/chef/profile/create')
-        } else if (role === 'fan') {
+        } else if (isFan) {
           navigate('/fan/profile/setup')
-        } else {
+        } else if (isAdmin) {
           // Admin - redirect to admin dashboard
           navigate('/admin/dashboard')
         }
@@ -161,7 +164,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
         onClose?.()
       },
     },
-    ...(role === 'chef' ? [{
+    ...(isChef ? [{
       label: 'Earnings',
       icon: DollarSign,
       onClick: () => {
@@ -190,7 +193,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
           />
         ) : (
           <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center">
-            {role === 'chef' ? (
+            {isChef ? (
               <ChefHat className="h-4 w-4 text-primary-600" />
             ) : (
               <User className="h-4 w-4 text-primary-600" />
@@ -231,7 +234,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
                     />
                   ) : (
                     <div className="w-12 h-12 rounded-full bg-primary-100 flex items-center justify-center">
-                      {role === 'chef' ? (
+                      {isChef ? (
                         <ChefHat className="h-6 w-6 text-primary-600" />
                       ) : (
                         <User className="h-6 w-6 text-primary-600" />
@@ -242,7 +245,7 @@ export default function ProfileDropdown({ onClose }: ProfileDropdownProps) {
                     <p className="font-semibold text-gray-900 truncate break-words break-all">
                       {displayName}
                     </p>
-                    {role && (
+                    {role && role !== 'admin' && (
                       <p className="text-sm text-gray-500 capitalize">
                         {role}
                       </p>
