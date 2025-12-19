@@ -1,9 +1,11 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, Building2, MessageSquare } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { auth } from '../../config/firebase'
+import { collection, query, where, onSnapshot, orderBy, limit as firestoreLimit } from 'firebase/firestore'
+import { db } from '../../config/firebase'
 import Button from '../ui/Button'
 import ProfileDropdown from './ProfileDropdown'
 
@@ -25,6 +27,36 @@ export default function MainNav() {
       })
     },
   })
+
+  // Get unread notifications count
+  const [unreadCount, setUnreadCount] = useState(0)
+
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setUnreadCount(0)
+      return
+    }
+
+    const notificationsQuery = query(
+      collection(db, 'notifications'),
+      where('userId', '==', currentUser.uid),
+      where('read', '==', false),
+      orderBy('createdAt', 'desc'),
+      firestoreLimit(100)
+    )
+
+    const unsubscribe = onSnapshot(
+      notificationsQuery,
+      (snapshot) => {
+        setUnreadCount(snapshot.size)
+      },
+      (error) => {
+        console.error('Error listening to notifications:', error)
+      }
+    )
+
+    return () => unsubscribe()
+  }, [currentUser?.uid])
 
   const navItems = [
     { path: '/discover', label: 'Discover', icon: Compass },
@@ -99,14 +131,19 @@ export default function MainNav() {
             </motion.button>
 
             {/* Notifications */}
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative"
-            >
-              <Bell className="h-5 w-5 text-gray-700" />
-              <span className="absolute top-1 right-1 w-2 h-2 bg-primary-500 rounded-full"></span>
-            </motion.button>
+            {currentUser && (
+              <motion.button
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                onClick={() => navigate('/notifications')}
+                className="p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative"
+              >
+                <Bell className="h-5 w-5 text-gray-700" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
+                )}
+              </motion.button>
+            )}
 
             {/* Profile Dropdown */}
             {currentUser ? (
@@ -198,6 +235,19 @@ export default function MainNav() {
                     </Link>
                   )
                 })}
+                {currentUser && (
+                  <Link
+                    to="/notifications"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center gap-3 px-4 py-3 rounded-lg font-medium transition-all text-gray-700 hover:text-primary-500 hover:bg-gray-50 relative"
+                  >
+                    <Bell className="h-5 w-5" />
+                    <span>Notifications</span>
+                    {unreadCount > 0 && (
+                      <span className="ml-auto w-2 h-2 bg-red-500 rounded-full"></span>
+                    )}
+                  </Link>
+                )}
                 {currentUser ? (
                   <div className="pt-4 border-t border-gray-100">
                     <ProfileDropdown onClose={() => setMobileMenuOpen(false)} />

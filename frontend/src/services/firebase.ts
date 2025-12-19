@@ -740,6 +740,24 @@ const adminService = {
   },
 }
 
+export const notificationService = {
+  getNotifications: async (params?: {limit?: number}) => {
+    const getNotificationsFn = httpsCallable(functions, 'getNotifications')
+    const result = await getNotificationsFn(params || {})
+    return result.data as any[]
+  },
+  markAsRead: async (notificationId: string) => {
+    const markAsReadFn = httpsCallable(functions, 'markNotificationAsRead')
+    const result = await markAsReadFn({ notificationId })
+    return result.data as { success: boolean; message: string }
+  },
+  markAllAsRead: async () => {
+    const markAllAsReadFn = httpsCallable(functions, 'markAllNotificationsAsRead')
+    const result = await markAllAsReadFn({})
+    return result.data as { success: boolean; count: number; message: string }
+  },
+}
+
 export default {
   auth: authService,
   firestore: firestoreService,
@@ -754,5 +772,6 @@ export default {
   venue: venueService,
   connection: connectionService,
   messaging: messagingService,
+  notification: notificationService,
 }
 

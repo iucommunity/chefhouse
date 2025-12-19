@@ -2682,9 +2682,19 @@ interface NotificationData {
     | "session_completed"
     | "new_attendee"
     | "session_approaching"
-    | "session_fully_booked";
-  sessionId: string;
+    | "session_fully_booked"
+    | "connection_request"
+    | "connection_accepted"
+    | "new_message";
+  sessionId?: string; // Optional for connection/message notifications
+  title?: string;
+  message?: string;
+  data?: {
+    [key: string]: any;
+  };
   status: "pending" | "sent" | "failed";
+  read: boolean;
+  readAt?: admin.firestore.Timestamp;
   createdAt: admin.firestore.Timestamp;
   sentAt?: admin.firestore.Timestamp;
   failedAt?: admin.firestore.Timestamp;
@@ -2741,6 +2751,7 @@ async function sendNotification(
     type,
     sessionId,
     status: "pending",
+    read: false,
     ...(metadata && { metadata }), // Only include metadata if it's defined (not undefined)
   };
 
@@ -6422,6 +6433,7 @@ export const requestConnection = onCall(async (request) => {
         fromRole: fromUserData.role,
       },
       status: "pending",
+      read: false,
       createdAt: now,
     });
 
@@ -6505,6 +6517,7 @@ export const acceptConnection = onCall(async (request) => {
         toUserId: auth.uid,
       },
       status: "pending",
+      read: false,
       createdAt: now,
     });
 
@@ -6990,6 +7003,7 @@ export const sendMessage = onCall(async (request) => {
       type: "new_message",
       title: "New Message",
       message: text.trim().length > 50 ? text.trim().substring(0, 50) + "..." : text.trim(),
+      read: false,
       data: {
         chatId,
         senderId: auth.uid,
@@ -7067,5 +7081,137 @@ export const markMessagesAsRead = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to mark messages as read");
+  }
+});
+
+/**
+ * Get user's notifications
+ */
+export const getNotifications = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {limit = 50} = request.data as {limit?: number};
+
+    const notificationsSnapshot = await db
+      .collection("notifications")
+      .where("userId", "==", auth.uid)
+      .orderBy("createdAt", "desc")
+      .limit(limit)
+      .get();
+
+    const notifications = notificationsSnapshot.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+        readAt: data.readAt?.seconds ? {seconds: data.readAt.seconds, nanoseconds: data.readAt.nanoseconds} : data.readAt,
+        sentAt: data.sentAt?.seconds ? {seconds: data.sentAt.seconds, nanoseconds: data.sentAt.nanoseconds} : data.sentAt,
+      };
+    });
+
+    return notifications;
+  } catch (error: any) {
+    logger.error("Get notifications error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get notifications");
+  }
+});
+
+/**
+ * Mark notification as read
+ */
+export const markNotificationAsRead = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {notificationId} = request.data as {notificationId: string};
+    if (!notificationId) {
+      throw new HttpsError("invalid-argument", "Notification ID is required");
+    }
+
+    const notificationDoc = await db.collection("notifications").doc(notificationId).get();
+    if (!notificationDoc.exists) {
+      throw new HttpsError("not-found", "Notification not found");
+    }
+
+    const notificationData = notificationDoc.data() as NotificationData;
+    if (notificationData.userId !== auth.uid) {
+      throw new HttpsError("permission-denied", "You can only mark your own notifications as read");
+    }
+
+    if (notificationData.read) {
+      return {
+        success: true,
+        message: "Notification already marked as read",
+      };
+    }
+
+    await notificationDoc.ref.update({
+      read: true,
+      readAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return {
+      success: true,
+      message: "Notification marked as read",
+    };
+  } catch (error: any) {
+    logger.error("Mark notification as read error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to mark notification as read");
+  }
+});
+
+/**
+ * Mark all notifications as read for a user
+ */
+export const markAllNotificationsAsRead = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const unreadNotifications = await db
+      .collection("notifications")
+      .where("userId", "==", auth.uid)
+      .where("read", "==", false)
+      .get();
+
+    const batch = db.batch();
+    unreadNotifications.docs.forEach((doc) => {
+      batch.update(doc.ref, {
+        read: true,
+        readAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+
+    if (unreadNotifications.docs.length > 0) {
+      await batch.commit();
+    }
+
+    return {
+      success: true,
+      count: unreadNotifications.docs.length,
+      message: `Marked ${unreadNotifications.docs.length} notification(s) as read`,
+    };
+  } catch (error: any) {
+    logger.error("Mark all notifications as read error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to mark all notifications as read");
   }
 });
