@@ -35,12 +35,12 @@ export default function DiscoverPage() {
   // People filters
   const [peopleRoleFilter, setPeopleRoleFilter] = useState<'chef' | 'fan' | null>(null)
   const [peopleCityFilter, setPeopleCityFilter] = useState('')
+  // Shared filters
+  const [cuisineFilter, setCuisineFilter] = useState<string[]>([])
   // Chef-specific filters
-  const [chefCuisineFilter, setChefCuisineFilter] = useState<string[]>([])
-  const [chefSessionLevelFilter, setChefSessionLevelFilter] = useState<string | null>(null)
+  const [chefSessionLevelFilter, setChefSessionLevelFilter] = useState<string[]>([])
   const [chefVerifiedFilter, setChefVerifiedFilter] = useState<boolean | null>(null)
   // Fan-specific filters
-  const [fanCuisineFilter, setFanCuisineFilter] = useState<string[]>([])
   const [fanDietaryFilter, setFanDietaryFilter] = useState<string[]>([])
   const [fanExperienceTypeFilter, setFanExperienceTypeFilter] = useState<string[]>([])
 
@@ -74,7 +74,7 @@ export default function DiscoverPage() {
 
   // People query - get all users with profiles
   const { data: people, isLoading: peopleLoading } = useQuery({
-    queryKey: ['people', peopleRoleFilter, peopleCityFilter, chefCuisineFilter, chefSessionLevelFilter, chefVerifiedFilter, fanCuisineFilter, fanDietaryFilter, fanExperienceTypeFilter],
+    queryKey: ['people', peopleRoleFilter, peopleCityFilter, cuisineFilter, chefSessionLevelFilter, chefVerifiedFilter, fanDietaryFilter, fanExperienceTypeFilter],
     queryFn: async () => {
       // Get current user ID to exclude them
       const currentUser = auth.currentUser
@@ -150,21 +150,27 @@ export default function DiscoverPage() {
             }
           }
 
+          // Shared cuisine filter (applies to both chefs and fans)
+          if (cuisineFilter.length > 0) {
+            let profileCuisines: string[] = []
+            if (user.role === 'chef' && profile) {
+              profileCuisines = profile.cuisineFocus || []
+            } else if (user.role === 'fan' && profile) {
+              profileCuisines = profile.cuisineInterests || []
+            }
+            
+            const hasMatchingCuisine = cuisineFilter.some(filterCuisine => 
+              profileCuisines.some((cuisine: string) => 
+                cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
+              )
+            )
+            if (!hasMatchingCuisine) return null
+          }
+
           // Chef-specific filters
           if (user.role === 'chef' && profile) {
-            // Cuisine filter
-            if (chefCuisineFilter.length > 0) {
-              const profileCuisines = profile.cuisineFocus || []
-              const hasMatchingCuisine = chefCuisineFilter.some(filterCuisine => 
-                profileCuisines.some((cuisine: string) => 
-                  cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
-                )
-              )
-              if (!hasMatchingCuisine) return null
-            }
-
-            // Session level filter
-            if (chefSessionLevelFilter && profile.sessionLevel !== chefSessionLevelFilter) {
+            // Session level filter (now multi-select)
+            if (chefSessionLevelFilter.length > 0 && !chefSessionLevelFilter.includes(profile.sessionLevel)) {
               return null
             }
 
@@ -176,16 +182,6 @@ export default function DiscoverPage() {
 
           // Fan-specific filters
           if (user.role === 'fan' && profile) {
-            // Cuisine interests filter
-            if (fanCuisineFilter.length > 0) {
-              const profileCuisines = profile.cuisineInterests || []
-              const hasMatchingCuisine = fanCuisineFilter.some(filterCuisine => 
-                profileCuisines.some((cuisine: string) => 
-                  cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
-                )
-              )
-              if (!hasMatchingCuisine) return null
-            }
 
             // Dietary preferences filter
             if (fanDietaryFilter.length > 0) {
@@ -241,10 +237,9 @@ export default function DiscoverPage() {
   const clearPeopleFilters = () => {
     setPeopleRoleFilter(null)
     setPeopleCityFilter('')
-    setChefCuisineFilter([])
-    setChefSessionLevelFilter(null)
+    setCuisineFilter([])
+    setChefSessionLevelFilter([])
     setChefVerifiedFilter(null)
-    setFanCuisineFilter([])
     setFanDietaryFilter([])
     setFanExperienceTypeFilter([])
   }
@@ -252,8 +247,8 @@ export default function DiscoverPage() {
   const hasActiveSessionFilters = timeFilter || categoryFilter || skillLevelFilter || cityFilter
   const hasActiveVenueFilters = venueTypeFilter || venueCityFilter || venueCountryFilter
   const hasActivePeopleFilters = peopleRoleFilter || peopleCityFilter || 
-    chefCuisineFilter.length > 0 || chefSessionLevelFilter || chefVerifiedFilter !== null ||
-    fanCuisineFilter.length > 0 || fanDietaryFilter.length > 0 || fanExperienceTypeFilter.length > 0
+    cuisineFilter.length > 0 || chefSessionLevelFilter.length > 0 || chefVerifiedFilter !== null ||
+    fanDietaryFilter.length > 0 || fanExperienceTypeFilter.length > 0
 
   // Filter sessions by search
   const filteredSessions = sessions?.filter((session: any) => {
@@ -611,60 +606,47 @@ export default function DiscoverPage() {
                     />
                   </div>
 
+                  {/* Shared Cuisine Filter */}
+                  <MultiSelect
+                    label="Cuisine"
+                    placeholder="Select cuisines..."
+                    options={[
+                      { value: 'Italian', label: 'Italian' },
+                      { value: 'French', label: 'French' },
+                      { value: 'Japanese', label: 'Japanese' },
+                      { value: 'Chinese', label: 'Chinese' },
+                      { value: 'Mexican', label: 'Mexican' },
+                      { value: 'Thai', label: 'Thai' },
+                      { value: 'Indian', label: 'Indian' },
+                      { value: 'Mediterranean', label: 'Mediterranean' },
+                      { value: 'American', label: 'American' },
+                      { value: 'Spanish', label: 'Spanish' },
+                      { value: 'Korean', label: 'Korean' },
+                      { value: 'Vietnamese', label: 'Vietnamese' },
+                      { value: 'Greek', label: 'Greek' },
+                      { value: 'Lebanese', label: 'Lebanese' },
+                      { value: 'Moroccan', label: 'Moroccan' },
+                    ]}
+                    selected={cuisineFilter}
+                    onChange={setCuisineFilter}
+                  />
+
                   {/* Chef-specific filters */}
                   {(peopleRoleFilter === 'chef' || !peopleRoleFilter) && (
                     <>
-                      {/* Chef Cuisine Focus */}
-                      <MultiSelect
-                        label="Cuisine Focus"
-                        placeholder="Select cuisines..."
-                        options={[
-                          { value: 'Italian', label: 'Italian' },
-                          { value: 'French', label: 'French' },
-                          { value: 'Japanese', label: 'Japanese' },
-                          { value: 'Chinese', label: 'Chinese' },
-                          { value: 'Mexican', label: 'Mexican' },
-                          { value: 'Thai', label: 'Thai' },
-                          { value: 'Indian', label: 'Indian' },
-                          { value: 'Mediterranean', label: 'Mediterranean' },
-                          { value: 'American', label: 'American' },
-                          { value: 'Spanish', label: 'Spanish' },
-                          { value: 'Korean', label: 'Korean' },
-                          { value: 'Vietnamese', label: 'Vietnamese' },
-                          { value: 'Greek', label: 'Greek' },
-                          { value: 'Lebanese', label: 'Lebanese' },
-                          { value: 'Moroccan', label: 'Moroccan' },
-                        ]}
-                        selected={chefCuisineFilter}
-                        onChange={setChefCuisineFilter}
-                      />
-
                       {/* Chef Session Level */}
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Experience Level
-                        </label>
-                        <div className="space-y-2">
-                          {[
-                            { value: '0-2', label: '0-2 years' },
-                            { value: '3-5', label: '3-5 years' },
-                            { value: '6-10', label: '6-10 years' },
-                            { value: '10+', label: '10+ years' },
-                          ].map((option) => (
-                            <button
-                              key={option.value}
-                              onClick={() => setChefSessionLevelFilter(chefSessionLevelFilter === option.value ? null : option.value)}
-                              className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all ${
-                                chefSessionLevelFilter === option.value
-                                  ? 'bg-primary-50 text-primary-700 font-medium'
-                                  : 'text-gray-700 hover:bg-gray-50'
-                              }`}
-                            >
-                              {option.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      <MultiSelect
+                        label="Experience Level"
+                        placeholder="Select experience levels..."
+                        options={[
+                          { value: '0-2', label: '0-2 years' },
+                          { value: '3-5', label: '3-5 years' },
+                          { value: '6-10', label: '6-10 years' },
+                          { value: '10+', label: '10+ years' },
+                        ]}
+                        selected={chefSessionLevelFilter}
+                        onChange={setChefSessionLevelFilter}
+                      />
 
                       {/* Chef Verified */}
                       <div>
@@ -696,31 +678,6 @@ export default function DiscoverPage() {
                   {/* Fan-specific filters */}
                   {(peopleRoleFilter === 'fan' || !peopleRoleFilter) && (
                     <>
-                      {/* Fan Cuisine Interests */}
-                      <MultiSelect
-                        label="Cuisine Interests"
-                        placeholder="Select cuisines..."
-                        options={[
-                          { value: 'Italian', label: 'Italian' },
-                          { value: 'French', label: 'French' },
-                          { value: 'Japanese', label: 'Japanese' },
-                          { value: 'Chinese', label: 'Chinese' },
-                          { value: 'Mexican', label: 'Mexican' },
-                          { value: 'Thai', label: 'Thai' },
-                          { value: 'Indian', label: 'Indian' },
-                          { value: 'Mediterranean', label: 'Mediterranean' },
-                          { value: 'American', label: 'American' },
-                          { value: 'Spanish', label: 'Spanish' },
-                          { value: 'Korean', label: 'Korean' },
-                          { value: 'Vietnamese', label: 'Vietnamese' },
-                          { value: 'Greek', label: 'Greek' },
-                          { value: 'Lebanese', label: 'Lebanese' },
-                          { value: 'Moroccan', label: 'Moroccan' },
-                        ]}
-                        selected={fanCuisineFilter}
-                        onChange={setFanCuisineFilter}
-                      />
-
                       {/* Fan Dietary Preferences */}
                       <MultiSelect
                         label="Dietary Preferences"
