@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { Compass, Calendar, Building2, Users, Filter, Search, ChefHat, User } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { sessionService, venueService, chefProfileService, fanProfileService } from '../services/firebase'
-import { db } from '../config/firebase'
+import { db, auth } from '../config/firebase'
 import { collection, query, where, getDocs, limit as firestoreLimit } from 'firebase/firestore'
 import SessionPreviewCard from '../components/cards/SessionPreviewCard'
 import VenueCard from '../components/cards/VenueCard'
@@ -34,6 +34,14 @@ export default function DiscoverPage() {
   // People filters
   const [peopleRoleFilter, setPeopleRoleFilter] = useState<'chef' | 'fan' | null>(null)
   const [peopleCityFilter, setPeopleCityFilter] = useState('')
+  // Chef-specific filters
+  const [chefCuisineFilter, setChefCuisineFilter] = useState<string[]>([])
+  const [chefSessionLevelFilter, setChefSessionLevelFilter] = useState<string | null>(null)
+  const [chefVerifiedFilter, setChefVerifiedFilter] = useState<boolean | null>(null)
+  // Fan-specific filters
+  const [fanCuisineFilter, setFanCuisineFilter] = useState<string[]>([])
+  const [fanDietaryFilter, setFanDietaryFilter] = useState<string[]>([])
+  const [fanExperienceTypeFilter, setFanExperienceTypeFilter] = useState<string[]>([])
 
   // Sessions query
   const { data: sessions, isLoading: sessionsLoading } = useQuery({
@@ -65,8 +73,12 @@ export default function DiscoverPage() {
 
   // People query - get all users with profiles
   const { data: people, isLoading: peopleLoading } = useQuery({
-    queryKey: ['people', peopleRoleFilter, peopleCityFilter],
+    queryKey: ['people', peopleRoleFilter, peopleCityFilter, chefCuisineFilter, chefSessionLevelFilter, chefVerifiedFilter, fanCuisineFilter, fanDietaryFilter, fanExperienceTypeFilter],
     queryFn: async () => {
+      // Get current user ID to exclude them
+      const currentUser = auth.currentUser
+      const currentUserId = currentUser?.uid
+
       // Get all users from Firestore
       let usersQuery = query(collection(db, 'users'), firestoreLimit(100))
       
@@ -84,6 +96,11 @@ export default function DiscoverPage() {
       // Get profiles for each user
       const peopleWithProfiles = await Promise.all(
         users.map(async (user: any) => {
+          // Skip current user
+          if (currentUserId && user.id === currentUserId) {
+            return null
+          }
+
           // Skip admin and restaurant_admin roles
           if (user.role === 'admin' || user.role === 'restaurant_admin') {
             return null
@@ -132,6 +149,66 @@ export default function DiscoverPage() {
             }
           }
 
+          // Chef-specific filters
+          if (user.role === 'chef' && profile) {
+            // Cuisine filter
+            if (chefCuisineFilter.length > 0) {
+              const profileCuisines = profile.cuisineFocus || []
+              const hasMatchingCuisine = chefCuisineFilter.some(filterCuisine => 
+                profileCuisines.some((cuisine: string) => 
+                  cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
+                )
+              )
+              if (!hasMatchingCuisine) return null
+            }
+
+            // Session level filter
+            if (chefSessionLevelFilter && profile.sessionLevel !== chefSessionLevelFilter) {
+              return null
+            }
+
+            // Verified filter
+            if (chefVerifiedFilter !== null && profile.verified !== chefVerifiedFilter) {
+              return null
+            }
+          }
+
+          // Fan-specific filters
+          if (user.role === 'fan' && profile) {
+            // Cuisine interests filter
+            if (fanCuisineFilter.length > 0) {
+              const profileCuisines = profile.cuisineInterests || []
+              const hasMatchingCuisine = fanCuisineFilter.some(filterCuisine => 
+                profileCuisines.some((cuisine: string) => 
+                  cuisine.toLowerCase().includes(filterCuisine.toLowerCase())
+                )
+              )
+              if (!hasMatchingCuisine) return null
+            }
+
+            // Dietary preferences filter
+            if (fanDietaryFilter.length > 0) {
+              const profileDietary = profile.dietaryPreferences || []
+              const hasMatchingDietary = fanDietaryFilter.some(filterDietary => 
+                profileDietary.some((dietary: string) => 
+                  dietary.toLowerCase().includes(filterDietary.toLowerCase())
+                )
+              )
+              if (!hasMatchingDietary) return null
+            }
+
+            // Experience type filter
+            if (fanExperienceTypeFilter.length > 0) {
+              const profileExperienceTypes = profile.experienceTypeInterests || []
+              const hasMatchingExperienceType = fanExperienceTypeFilter.some(filterType => 
+                profileExperienceTypes.some((type: string) => 
+                  type.toLowerCase().includes(filterType.toLowerCase())
+                )
+              )
+              if (!hasMatchingExperienceType) return null
+            }
+          }
+
           return {
             id: user.id,
             email: user.email,
@@ -163,11 +240,19 @@ export default function DiscoverPage() {
   const clearPeopleFilters = () => {
     setPeopleRoleFilter(null)
     setPeopleCityFilter('')
+    setChefCuisineFilter([])
+    setChefSessionLevelFilter(null)
+    setChefVerifiedFilter(null)
+    setFanCuisineFilter([])
+    setFanDietaryFilter([])
+    setFanExperienceTypeFilter([])
   }
 
   const hasActiveSessionFilters = timeFilter || categoryFilter || skillLevelFilter || cityFilter
   const hasActiveVenueFilters = venueTypeFilter || venueCityFilter || venueCountryFilter
-  const hasActivePeopleFilters = peopleRoleFilter || peopleCityFilter
+  const hasActivePeopleFilters = peopleRoleFilter || peopleCityFilter || 
+    chefCuisineFilter.length > 0 || chefSessionLevelFilter || chefVerifiedFilter !== null ||
+    fanCuisineFilter.length > 0 || fanDietaryFilter.length > 0 || fanExperienceTypeFilter.length > 0
 
   // Filter sessions by search
   const filteredSessions = sessions?.filter((session: any) => {
@@ -524,6 +609,185 @@ export default function DiscoverPage() {
                       onChange={(e) => setPeopleCityFilter(e.target.value)}
                     />
                   </div>
+
+                  {/* Chef-specific filters */}
+                  {(peopleRoleFilter === 'chef' || !peopleRoleFilter) && (
+                    <>
+                      {/* Chef Cuisine Focus */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Cuisine Focus
+                        </label>
+                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                          {[
+                            'Italian', 'French', 'Japanese', 'Chinese', 'Mexican', 
+                            'Thai', 'Indian', 'Mediterranean', 'American', 'Spanish',
+                            'Korean', 'Vietnamese', 'Greek', 'Lebanese', 'Moroccan'
+                          ].map((cuisine) => (
+                            <label key={cuisine} className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={chefCuisineFilter.includes(cuisine)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setChefCuisineFilter([...chefCuisineFilter, cuisine])
+                                  } else {
+                                    setChefCuisineFilter(chefCuisineFilter.filter(c => c !== cuisine))
+                                  }
+                                }}
+                                className="rounded text-primary-500 focus:ring-primary-500"
+                              />
+                              <span className="text-sm text-gray-700">{cuisine}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Chef Session Level */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Experience Level
+                        </label>
+                        <div className="space-y-2">
+                          {[
+                            { value: '0-2', label: '0-2 years' },
+                            { value: '3-5', label: '3-5 years' },
+                            { value: '6-10', label: '6-10 years' },
+                            { value: '10+', label: '10+ years' },
+                          ].map((option) => (
+                            <button
+                              key={option.value}
+                              onClick={() => setChefSessionLevelFilter(chefSessionLevelFilter === option.value ? null : option.value)}
+                              className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all ${
+                                chefSessionLevelFilter === option.value
+                                  ? 'bg-primary-50 text-primary-700 font-medium'
+                                  : 'text-gray-700 hover:bg-gray-50'
+                              }`}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Chef Verified */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Verification Status
+                        </label>
+                        <div className="space-y-2">
+                          {[
+                            { value: true, label: 'Verified Only' },
+                            { value: false, label: 'Not Verified' },
+                          ].map((option) => (
+                            <button
+                              key={String(option.value)}
+                              onClick={() => setChefVerifiedFilter(chefVerifiedFilter === option.value ? null : option.value)}
+                              className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all ${
+                                chefVerifiedFilter === option.value
+                                  ? 'bg-primary-50 text-primary-700 font-medium'
+                                  : 'text-gray-700 hover:bg-gray-50'
+                              }`}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Fan-specific filters */}
+                  {(peopleRoleFilter === 'fan' || !peopleRoleFilter) && (
+                    <>
+                      {/* Fan Cuisine Interests */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Cuisine Interests
+                        </label>
+                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                          {[
+                            'Italian', 'French', 'Japanese', 'Chinese', 'Mexican', 
+                            'Thai', 'Indian', 'Mediterranean', 'American', 'Spanish',
+                            'Korean', 'Vietnamese', 'Greek', 'Lebanese', 'Moroccan'
+                          ].map((cuisine) => (
+                            <label key={cuisine} className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={fanCuisineFilter.includes(cuisine)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setFanCuisineFilter([...fanCuisineFilter, cuisine])
+                                  } else {
+                                    setFanCuisineFilter(fanCuisineFilter.filter(c => c !== cuisine))
+                                  }
+                                }}
+                                className="rounded text-primary-500 focus:ring-primary-500"
+                              />
+                              <span className="text-sm text-gray-700">{cuisine}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Fan Dietary Preferences */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Dietary Preferences
+                        </label>
+                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                          {[
+                            'Vegetarian', 'Vegan', 'Gluten-Free', 'Dairy-Free', 
+                            'Halal', 'Kosher', 'Paleo', 'Keto', 'Nut-Free', 'Shellfish-Free'
+                          ].map((dietary) => (
+                            <label key={dietary} className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={fanDietaryFilter.includes(dietary)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setFanDietaryFilter([...fanDietaryFilter, dietary])
+                                  } else {
+                                    setFanDietaryFilter(fanDietaryFilter.filter(d => d !== dietary))
+                                  }
+                                }}
+                                className="rounded text-primary-500 focus:ring-primary-500"
+                              />
+                              <span className="text-sm text-gray-700">{dietary}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Fan Experience Type Interests */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Experience Type
+                        </label>
+                        <div className="space-y-2">
+                          {[
+                            'Tasting', 'Learning', 'Social', 'Workshop', 'Dinner', 'Pop-up'
+                          ].map((type) => (
+                            <label key={type} className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={fanExperienceTypeFilter.includes(type)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setFanExperienceTypeFilter([...fanExperienceTypeFilter, type])
+                                  } else {
+                                    setFanExperienceTypeFilter(fanExperienceTypeFilter.filter(t => t !== type))
+                                  }
+                                }}
+                                className="rounded text-primary-500 focus:ring-primary-500"
+                              />
+                              <span className="text-sm text-gray-700">{type}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>
