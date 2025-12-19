@@ -8,6 +8,7 @@ import FeedPage from './pages/FeedPage'
 import ProfilePage from './pages/ProfilePage'
 import LoginPage from './pages/LoginPage'
 import ChefDetailPage from './pages/ChefDetailPage'
+import FanDetailPage from './pages/FanDetailPage'
 import SessionDetailPage from './pages/SessionDetailPage'
 import ChefProfileCreatePage from './pages/chef/ChefProfileCreatePage'
 import SessionCreatePage from './pages/chef/SessionCreatePage'
@@ -51,6 +52,7 @@ function App() {
           <Route path="messages" element={<MessagesPage />} />
           <Route path="messages/:chatId" element={<ChatPage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
+          <Route path="fan/:id" element={<FanDetailPage />} />
           <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />
           <Route path="chef/session/create" element={<SessionCreatePage />} />
           <Route path="chef/session/edit" element={<SessionCreatePage />} />

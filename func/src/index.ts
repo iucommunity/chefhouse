@@ -1334,6 +1334,7 @@ export const getVenues = onCall(async (request) => {
         address: data.address,
         capacity: data.capacity,
         amenities: data.amenities || [],
+        status: data.status, // Include status
       };
       // Only include optional fields if they exist
       if (data.description) {

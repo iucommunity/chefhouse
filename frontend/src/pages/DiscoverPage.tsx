@@ -1,8 +1,11 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Compass, Calendar, Building2, Users, Filter, Search } from 'lucide-react'
+import { Compass, Calendar, Building2, Users, Filter, Search, ChefHat, User } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { sessionService, venueService } from '../services/firebase'
+import { sessionService, venueService, chefProfileService, fanProfileService } from '../services/firebase'
+import { db } from '../config/firebase'
+import { collection, query, where, getDocs, limit as firestoreLimit } from 'firebase/firestore'
 import SessionPreviewCard from '../components/cards/SessionPreviewCard'
 import VenueCard from '../components/cards/VenueCard'
 import Button from '../components/ui/Button'
@@ -28,6 +31,10 @@ export default function DiscoverPage() {
   const [venueCityFilter, setVenueCityFilter] = useState('')
   const [venueCountryFilter, setVenueCountryFilter] = useState('')
 
+  // People filters
+  const [peopleRoleFilter, setPeopleRoleFilter] = useState<'chef' | 'fan' | null>(null)
+  const [peopleCityFilter, setPeopleCityFilter] = useState('')
+
   // Sessions query
   const { data: sessions, isLoading: sessionsLoading } = useQuery({
     queryKey: ['discoverableSessions', timeFilter, categoryFilter, skillLevelFilter, cityFilter],
@@ -47,12 +54,97 @@ export default function DiscoverPage() {
   const { data: venues, isLoading: venuesLoading } = useQuery({
     queryKey: ['venues', venueCityFilter, venueCountryFilter],
     queryFn: async () => {
-      return await venueService.getVenues({
+      const result = await venueService.getVenues({
         city: venueCityFilter || undefined,
         country: venueCountryFilter || undefined,
       })
+      return result || []
     },
     enabled: activeTab === 'venues',
+  })
+
+  // People query - get all users with profiles
+  const { data: people, isLoading: peopleLoading } = useQuery({
+    queryKey: ['people', peopleRoleFilter, peopleCityFilter],
+    queryFn: async () => {
+      // Get all users from Firestore
+      let usersQuery = query(collection(db, 'users'), firestoreLimit(100))
+      
+      // Filter by role if specified
+      if (peopleRoleFilter) {
+        usersQuery = query(collection(db, 'users'), where('role', '==', peopleRoleFilter), firestoreLimit(100))
+      }
+
+      const usersSnapshot = await getDocs(usersQuery)
+      const users = usersSnapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }))
+
+      // Get profiles for each user
+      const peopleWithProfiles = await Promise.all(
+        users.map(async (user: any) => {
+          // Skip admin and restaurant_admin roles
+          if (user.role === 'admin' || user.role === 'restaurant_admin') {
+            return null
+          }
+
+          // Skip inactive users
+          if (user.status !== 'active') {
+            return null
+          }
+
+          let profile: any = null
+          let location: any = null
+
+          if (user.role === 'chef') {
+            try {
+              profile = await chefProfileService.getProfile(user.id)
+              if (profile && profile.status === 'published') {
+                location = profile?.primaryLocation
+              } else {
+                return null // Skip unpublished chef profiles
+              }
+            } catch (e) {
+              // Profile doesn't exist or not published
+              return null
+            }
+          } else if (user.role === 'fan') {
+            try {
+              profile = await fanProfileService.getProfile(user.id)
+              if (profile && profile.profileCompleted) {
+                location = profile?.location
+              } else {
+                return null // Skip incomplete fan profiles
+              }
+            } catch (e) {
+              // Profile doesn't exist
+              return null
+            }
+          }
+
+          // Filter by city if specified
+          if (peopleCityFilter && location) {
+            const cityLower = peopleCityFilter.toLowerCase()
+            const profileCity = location?.city?.toLowerCase() || ''
+            if (!profileCity.includes(cityLower)) {
+              return null
+            }
+          }
+
+          return {
+            id: user.id,
+            email: user.email,
+            role: user.role,
+            profile,
+            location,
+          }
+        })
+      )
+
+      return peopleWithProfiles.filter((p: any) => p !== null && p.profile !== null)
+    },
+    enabled: activeTab === 'people',
   })
 
   const clearSessionFilters = () => {
@@ -68,8 +160,14 @@ export default function DiscoverPage() {
     setVenueCountryFilter('')
   }
 
+  const clearPeopleFilters = () => {
+    setPeopleRoleFilter(null)
+    setPeopleCityFilter('')
+  }
+
   const hasActiveSessionFilters = timeFilter || categoryFilter || skillLevelFilter || cityFilter
   const hasActiveVenueFilters = venueTypeFilter || venueCityFilter || venueCountryFilter
+  const hasActivePeopleFilters = peopleRoleFilter || peopleCityFilter
 
   // Filter sessions by search
   const filteredSessions = sessions?.filter((session: any) => {
@@ -84,7 +182,9 @@ export default function DiscoverPage() {
 
   // Filter venues by search and type
   const filteredVenues = venues?.filter((venue: any) => {
-    if (!venue || venue.status !== 'approved') return false
+    if (!venue) return false
+    // Backend already filters by status='approved', but double-check
+    if (venue.status && venue.status !== 'approved') return false
     if (venueTypeFilter && venue.type !== venueTypeFilter) return false
     if (searchQuery) {
       const searchLower = searchQuery.toLowerCase()
@@ -96,7 +196,19 @@ export default function DiscoverPage() {
       }
     }
     return true
-  })
+  }) || []
+
+  // Filter people by search
+  const filteredPeople = people?.filter((person: any) => {
+    if (!searchQuery) return true
+    const searchLower = searchQuery.toLowerCase()
+    const name = person.role === 'chef' ? person.profile?.fullName : person.profile?.displayName
+    const email = person.email || ''
+    return (
+      name?.toLowerCase().includes(searchLower) ||
+      email.toLowerCase().includes(searchLower)
+    )
+  }) || []
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -202,6 +314,15 @@ export default function DiscoverPage() {
                     variant="ghost"
                     size="sm"
                     onClick={clearVenueFilters}
+                  >
+                    Clear
+                  </Button>
+                )}
+                {activeTab === 'people' && hasActivePeopleFilters && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={clearPeopleFilters}
                   >
                     Clear
                   </Button>
@@ -365,9 +486,44 @@ export default function DiscoverPage() {
               )}
 
               {activeTab === 'people' && (
-                <div className="text-center py-8 text-gray-500">
-                  <Users className="h-12 w-12 mx-auto mb-4 text-gray-400" />
-                  <p className="text-sm">People discovery coming soon</p>
+                <div className="space-y-6">
+                  {/* Role Filter */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Role
+                    </label>
+                    <div className="space-y-2">
+                      {[
+                        { value: 'chef', label: 'Chef' },
+                        { value: 'fan', label: 'Fan' },
+                      ].map((option) => (
+                        <button
+                          key={option.value}
+                          onClick={() => setPeopleRoleFilter(peopleRoleFilter === option.value ? null : option.value as 'chef' | 'fan')}
+                          className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all ${
+                            peopleRoleFilter === option.value
+                              ? 'bg-primary-50 text-primary-700 font-medium'
+                              : 'text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* City Filter */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      City
+                    </label>
+                    <Input
+                      type="text"
+                      placeholder="Enter city"
+                      value={peopleCityFilter}
+                      onChange={(e) => setPeopleCityFilter(e.target.value)}
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -387,7 +543,7 @@ export default function DiscoverPage() {
               <VenuesTab venues={filteredVenues} isLoading={venuesLoading} />
             )}
             {activeTab === 'people' && (
-              <PeopleTab />
+              <PeopleTab people={filteredPeople} isLoading={peopleLoading} />
             )}
           </motion.div>
         </div>
@@ -489,14 +645,98 @@ function VenuesTab({ venues, isLoading }: { venues: any[] | undefined; isLoading
 }
 
 // People Tab Component
-function PeopleTab() {
+function PeopleTab({ people, isLoading }: { people: any[] | undefined; isLoading: boolean }) {
+  const navigate = useNavigate()
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto mb-4"></div>
+          <p className="text-gray-600">Loading people...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!people || people.length === 0) {
+    return (
+      <div className="bg-white rounded-xl shadow-sm p-12 text-center">
+        <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+        <p className="text-gray-600 text-lg mb-2">No people found</p>
+        <p className="text-gray-500 text-sm">
+          Try adjusting your filters or check back later
+        </p>
+      </div>
+    )
+  }
+
   return (
-    <div className="bg-white rounded-xl shadow-sm p-12 text-center">
-      <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-      <p className="text-gray-600 text-lg mb-2">People discovery coming soon</p>
-      <p className="text-gray-500 text-sm">
-        Connect with chefs and fellow food enthusiasts
-      </p>
+    <div className="space-y-3">
+      {people.map((person: any) => {
+        const isChef = person.role === 'chef'
+        const profile = person.profile
+        const name = isChef ? profile?.fullName : profile?.displayName
+        const avatar = isChef ? profile?.avatarUrl : profile?.photoURL
+        const location = person.location
+        const title = isChef ? profile?.chefTitle : undefined
+
+        return (
+          <motion.div
+            key={person.id}
+            whileHover={{ scale: 1.01 }}
+            className="bg-white rounded-xl shadow-sm p-4 hover:shadow-md transition-all cursor-pointer"
+            onClick={() => {
+              if (isChef) {
+                navigate(`/chef/${person.id}`)
+              } else {
+                navigate(`/fan/${person.id}`)
+              }
+            }}
+          >
+            <div className="flex items-center gap-4">
+              {/* Avatar */}
+              <div className="w-12 h-12 rounded-full bg-primary-100 flex items-center justify-center flex-shrink-0">
+                {avatar ? (
+                  <img
+                    src={avatar}
+                    alt={name}
+                    className="w-full h-full rounded-full object-cover"
+                  />
+                ) : (
+                  isChef ? (
+                    <ChefHat className="h-6 w-6 text-primary-500" />
+                  ) : (
+                    <User className="h-6 w-6 text-primary-500" />
+                  )
+                )}
+              </div>
+
+              {/* Info */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-1">
+                  <h3 className="font-semibold text-gray-900 truncate">
+                    {name || person.email}
+                  </h3>
+                  <span className="px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full text-xs font-medium capitalize">
+                    {person.role}
+                  </span>
+                </div>
+                {title && (
+                  <p className="text-sm text-gray-600 truncate mb-1">
+                    {title}
+                  </p>
+                )}
+                {location?.city && (
+                  <p className="text-xs text-gray-500">
+                    {location.city}{location.country ? `, ${location.country}` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )
+      })}
     </div>
   )
 }
