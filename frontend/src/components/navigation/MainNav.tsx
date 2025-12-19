@@ -53,7 +53,13 @@ export default function MainNav() {
         setUnreadCount(snapshot.size)
       },
       (error) => {
-        console.error('Error listening to notifications:', error)
+        // If index error, just log it and set count to 0 to avoid blocking UI
+        if (error.code === 'failed-precondition') {
+          console.warn('Firestore index not ready yet, unread count will update once index is built')
+          setUnreadCount(0)
+        } else {
+          console.error('Error listening to notifications:', error)
+        }
       }
     )
 

@@ -21,6 +21,7 @@ import VenuesPage from './pages/VenuesPage'
 import VenueDetailPage from './pages/VenueDetailPage'
 import MessagesPage from './pages/MessagesPage'
 import ChatPage from './pages/ChatPage'
+import NotificationsPage from './pages/NotificationsPage'
 import RoleSelectionPage from './pages/auth/RoleSelectionPage'
 import AuthChoicePage from './pages/auth/AuthChoicePage'
 import ChefSignupPage from './pages/auth/ChefSignupPage'
@@ -49,6 +50,7 @@ function App() {
           <Route path="venue/:id" element={<VenueDetailPage />} />
           <Route path="messages" element={<MessagesPage />} />
           <Route path="messages/:chatId" element={<ChatPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
           <Route path="fan/:id" element={<FanDetailPage />} />
           <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />

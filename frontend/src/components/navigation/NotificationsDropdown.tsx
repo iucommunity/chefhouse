@@ -19,7 +19,7 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
   const dropdownRef = useRef<HTMLDivElement>(null)
   const [currentUser] = useState(auth.currentUser)
 
-  const { data: notifications, isLoading } = useQuery({
+  const { data: notifications, isLoading, refetch } = useQuery({
     queryKey: ['notifications', currentUser?.uid],
     queryFn: async () => {
       if (!currentUser?.uid) return []
@@ -42,9 +42,11 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
     mutationFn: async () => {
       return await notificationService.markAllAsRead()
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', currentUser?.uid] })
-      queryClient.invalidateQueries({ queryKey: ['unreadNotificationsCount', currentUser?.uid] })
+    onSuccess: async () => {
+      // Immediately refetch notifications to update the UI
+      await refetch()
+      // The real-time listener in MainNav will automatically update the unread count
+      // when Firestore documents are updated (since it queries for read == false)
     },
   })
 
