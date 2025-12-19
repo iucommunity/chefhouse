@@ -6803,16 +6803,15 @@ export const getChats = onCall(async (request) => {
       logger.error("Firestore query error in getChats", {
         error: queryError.message,
         code: queryError.code,
-        details: queryError.details,
       });
-      // If it's an index error, provide helpful message
-      if (queryError.message && queryError.message.includes("index")) {
+      // Check if it's an index error
+      if (queryError.code === "failed-precondition" || queryError.message?.includes("index")) {
         throw new HttpsError(
           "failed-precondition",
-          `Firestore index required. Please create a composite index for the 'chats' collection with fields: participants (array-contains) and updatedAt (descending). Error: ${queryError.message}`
+          `Firestore index required. Please create a composite index for the 'chats' collection with fields: participants (array-contains) and updatedAt (descending).`
         );
       }
-      throw queryError;
+      throw new HttpsError("internal", `Database query failed: ${queryError.message}`);
     }
 
     const chats = await Promise.all(
@@ -6822,13 +6821,11 @@ export const getChats = onCall(async (request) => {
           
           // Validate chat data
           if (!chatData.participants || !Array.isArray(chatData.participants) || chatData.participants.length < 2) {
-            logger.warn(`Chat ${doc.id} has invalid participants`, chatData);
             return null;
           }
 
           const otherUserId = chatData.participants.find((id) => id !== auth.uid);
           if (!otherUserId) {
-            logger.warn(`Chat ${doc.id} does not contain other user`, { participants: chatData.participants, authUid: auth.uid });
             return null;
           }
 
@@ -6906,26 +6903,28 @@ export const getChats = onCall(async (request) => {
 
           return result;
         } catch (error: any) {
-          logger.error(`Error processing chat ${doc.id}:`, error);
           return null; // Skip this chat if there's an error
         }
       })
     );
 
-    return chats.filter((chat) => chat !== null);
+    const filteredChats = chats.filter((chat) => chat !== null);
+    return filteredChats;
   } catch (error: any) {
     logger.error("Get chats error", {
-      error: error.message,
-      stack: error.stack,
+      message: error.message,
       code: error.code,
-      details: error.details,
+      stack: error.stack,
     });
     if (error instanceof HttpsError) {
       throw error;
     }
-    // Check if it's a Firestore index error
-    if (error.message && error.message.includes("index")) {
-      throw new HttpsError("failed-precondition", `Firestore index required. Please create an index for chats collection with fields: participants (array-contains) and updatedAt (descending). Error: ${error.message}`);
+    // If it's a Firestore error, provide more context
+    if (error.code === "failed-precondition" || error.message?.includes("index")) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Firestore index required. Please create a composite index for the 'chats' collection with fields: participants (array-contains) and updatedAt (descending).`
+      );
     }
     throw new HttpsError("internal", error.message || "Failed to get chats");
   }

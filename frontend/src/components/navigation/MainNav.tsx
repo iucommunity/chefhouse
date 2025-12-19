@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, Building2, MessageSquare } from 'lucide-react'
+import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, MessageSquare } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -21,7 +21,7 @@ export default function MainNav() {
   const { data: currentUser } = useQuery({
     queryKey: ['currentUser'],
     queryFn: async () => {
-      return new Promise((resolve) => {
+      return new Promise<typeof auth.currentUser>((resolve) => {
         const unsubscribe = auth.onAuthStateChanged((user) => {
           unsubscribe()
           resolve(user)
@@ -52,10 +52,8 @@ export default function MainNav() {
         const unread = notifications.filter((n: any) => n.read === false || n.read === undefined).length
         lastBackendCountRef.current = unread
         setUnreadCount(unread)
-        console.log('[MainNav] Backend unread count:', unread, 'Total notifications:', notifications.length)
         return unread
       } catch (error) {
-        console.error('[MainNav] Backend query error:', error)
         return null
       }
     }
@@ -73,12 +71,10 @@ export default function MainNav() {
       notificationsQuery,
       (snapshot) => {
         const count = snapshot.size
-        console.log('[MainNav] Real-time unread count:', count, 'User ID:', currentUser.uid, 'Backend count:', lastBackendCountRef.current)
         
         // If real-time returns 0 but backend found unread notifications, don't trust real-time
         // UNLESS real-time has been working (meaning it's reliable)
         if (count === 0 && lastBackendCountRef.current !== null && lastBackendCountRef.current > 0 && !realtimeWorking) {
-          console.warn('[MainNav] Real-time returned 0 but backend shows', lastBackendCountRef.current, 'unread. Ignoring real-time result.')
           // Keep using backend count, don't update
           return
         }
@@ -87,12 +83,6 @@ export default function MainNav() {
         setRealtimeWorking(true)
         setUnreadCount(count)
         lastBackendCountRef.current = count // Update ref to match real-time
-        console.log('[MainNav] Using real-time count:', count)
-        
-        // Log first few notification IDs for debugging
-        if (count > 0) {
-          console.log('[MainNav] Unread notification IDs:', snapshot.docs.slice(0, 3).map(doc => doc.id))
-        }
         
         // Clear fallback if real-time listener is working
         if (fallbackTimeout) {
@@ -101,10 +91,8 @@ export default function MainNav() {
         }
       },
       async (error) => {
-        console.error('[MainNav] Real-time listener error:', error.code, error.message)
         // If index error, use fallback to query via backend
         if (error.code === 'failed-precondition' || error.code === 'unavailable') {
-          console.warn('[MainNav] Firestore index not ready, using fallback query')
           await getUnreadCountViaBackend()
           
           // Set up periodic fallback check every 30 seconds until real-time works
@@ -113,7 +101,6 @@ export default function MainNav() {
           }, 30000)
         } else {
           // For other errors, still try backend as fallback
-          console.warn('[MainNav] Using backend fallback due to error')
           await getUnreadCountViaBackend()
           // Don't set count to 0 on error - keep using backend fallback
         }
@@ -123,7 +110,6 @@ export default function MainNav() {
     // Also do an initial backend check to ensure we have a count
     getUnreadCountViaBackend().then((count) => {
       if (count !== null && count > 0) {
-        console.log('[MainNav] Initial backend check found', count, 'unread notifications')
         // If backend found unread, we'll use it until real-time proves it's working
         setRealtimeWorking(false)
       }
@@ -131,7 +117,6 @@ export default function MainNav() {
 
     // Listen for custom event when notifications are updated
     const handleNotificationsUpdated = () => {
-      console.log('[MainNav] Notifications updated event received, refreshing count')
       // Wait a bit for Firestore to update, then refresh
       setTimeout(() => {
         getUnreadCountViaBackend().then((count) => {

@@ -319,9 +319,27 @@ export const connectionService = {
 // Messaging Service
 export const messagingService = {
   getChats: async () => {
-    const getChatsFn = httpsCallable(functions, 'getChats')
-    const result = await getChatsFn({})
-    return result.data as any[]
+    try {
+      // Ensure user is authenticated before calling
+      const { auth } = await import('../config/firebase')
+      const currentUser = auth.currentUser
+      if (!currentUser) {
+        throw new Error('User must be authenticated to get chats')
+      }
+      
+      const getChatsFn = httpsCallable(functions, 'getChats')
+      const result = await getChatsFn({})
+      return result.data as any[]
+    } catch (error: any) {
+      // Re-throw with more context
+      if (error.code === 'unauthenticated' || error.message?.includes('authenticated')) {
+        throw new Error('User must be authenticated to get chats')
+      }
+      if (error.code === 'functions/not-found') {
+        throw new Error('Function not found. Please check if the function is deployed.')
+      }
+      throw error
+    }
   },
   getOrCreateChat: async (connectionId: string) => {
     const getOrCreateChatFn = httpsCallable(functions, 'getOrCreateChat')

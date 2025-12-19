@@ -31,12 +31,16 @@ export default function MessagesPage() {
   })
 
   // Get chats
-  const { data: chats, isLoading: chatsLoading } = useQuery({
+  const { data: chats, isLoading: chatsLoading, error: chatsError } = useQuery({
     queryKey: ['chats'],
     queryFn: async () => {
+      if (!currentUser) {
+        throw new Error('User must be authenticated')
+      }
       return await messagingService.getChats()
     },
     enabled: !!currentUser,
+    retry: false,
   })
 
   // Get connections
