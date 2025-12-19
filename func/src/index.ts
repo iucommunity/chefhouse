@@ -215,6 +215,39 @@ interface VenueData {
   updatedAt: admin.firestore.Timestamp;
 }
 
+// Connection Types
+interface ConnectionData {
+  fromUserId: string;
+  toUserId: string;
+  fromRole: "chef" | "fan";
+  toRole: "chef" | "fan";
+  connectionType: "fan_connection" | "fan_chef" | "chef_connection";
+  status: "requested" | "accepted" | "blocked";
+  createdAt: admin.firestore.Timestamp;
+  acceptedAt?: admin.firestore.Timestamp;
+  blockedAt?: admin.firestore.Timestamp;
+}
+
+// Chat Types
+interface ChatData {
+  participants: string[]; // [userId1, userId2] sorted
+  connectionId: string;
+  lastMessage?: {
+    text: string;
+    senderId: string;
+    createdAt: admin.firestore.Timestamp;
+  };
+  updatedAt: admin.firestore.Timestamp;
+  createdAt: admin.firestore.Timestamp;
+}
+
+interface MessageData {
+  senderId: string;
+  text: string;
+  createdAt: admin.firestore.Timestamp;
+  readBy: string[]; // Array of user IDs who have read this message
+}
+
 // Register user (creates Firebase Auth user + Firestore user doc)
 export const register = onCall(async (request) => {
   try {
@@ -6225,5 +6258,813 @@ export const adminGetFailedNotifications = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to get failed notifications");
+  }
+});
+
+// ============================================================================
+// CONNECTION & MESSAGING SYSTEM
+// ============================================================================
+
+/**
+ * Helper function to update connection counts on user profiles
+ */
+async function updateConnectionCounts(userId: string, otherUserRole: "chef" | "fan") {
+  try {
+    // Count accepted connections by role
+    const fanConnections = await db
+      .collection("connections")
+      .where("fromUserId", "==", userId)
+      .where("status", "==", "accepted")
+      .where("toRole", "==", "fan")
+      .get();
+
+    const fanConnectionsReceived = await db
+      .collection("connections")
+      .where("toUserId", "==", userId)
+      .where("status", "==", "accepted")
+      .where("fromRole", "==", "fan")
+      .get();
+
+    const chefConnections = await db
+      .collection("connections")
+      .where("fromUserId", "==", userId)
+      .where("status", "==", "accepted")
+      .where("toRole", "==", "chef")
+      .get();
+
+    const chefConnectionsReceived = await db
+      .collection("connections")
+      .where("toUserId", "==", userId)
+      .where("status", "==", "accepted")
+      .where("fromRole", "==", "chef")
+      .get();
+
+    const fanCount = fanConnections.size + fanConnectionsReceived.size;
+    const chefCount = chefConnections.size + chefConnectionsReceived.size;
+    const totalCount = fanCount + chefCount;
+
+    // Update user document with connection counts
+    await db.collection("users").doc(userId).update({
+      "connections.fanCount": fanCount,
+      "connections.chefCount": chefCount,
+      "connections.totalCount": totalCount,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (error: any) {
+    logger.error("Update connection counts error", error);
+    // Don't throw - this is a background update
+  }
+}
+
+/**
+ * Request a connection with another user
+ */
+export const requestConnection = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {toUserId} = request.data as {toUserId: string};
+    if (!toUserId) {
+      throw new HttpsError("invalid-argument", "Target user ID is required");
+    }
+
+    if (toUserId === auth.uid) {
+      throw new HttpsError("invalid-argument", "Cannot connect to yourself");
+    }
+
+    // Get both users' data
+    const fromUserDoc = await db.collection("users").doc(auth.uid).get();
+    const toUserDoc = await db.collection("users").doc(toUserId).get();
+
+    if (!fromUserDoc.exists || !toUserDoc.exists) {
+      throw new HttpsError("not-found", "User not found");
+    }
+
+    const fromUserData = fromUserDoc.data() as UserData;
+    const toUserData = toUserDoc.data() as UserData;
+
+    if (fromUserData.status !== "active" || toUserData.status !== "active") {
+      throw new HttpsError("failed-precondition", "Cannot connect with inactive users");
+    }
+
+    // Determine connection type
+    let connectionType: "fan_connection" | "fan_chef" | "chef_connection";
+    if (fromUserData.role === "fan" && toUserData.role === "fan") {
+      connectionType = "fan_connection";
+    } else if (fromUserData.role === "chef" && toUserData.role === "chef") {
+      connectionType = "chef_connection";
+    } else {
+      connectionType = "fan_chef";
+    }
+
+    // Check if connection already exists
+    const existingConnections = await db
+      .collection("connections")
+      .where("fromUserId", "==", auth.uid)
+      .where("toUserId", "==", toUserId)
+      .get();
+
+    if (!existingConnections.empty) {
+      const existing = existingConnections.docs[0].data() as ConnectionData;
+      if (existing.status === "accepted") {
+        throw new HttpsError("already-exists", "Connection already accepted");
+      }
+      if (existing.status === "requested") {
+        throw new HttpsError("already-exists", "Connection request already sent");
+      }
+      if (existing.status === "blocked") {
+        throw new HttpsError("permission-denied", "Connection is blocked");
+      }
+    }
+
+    // Check reverse connection (blocked)
+    const reverseConnections = await db
+      .collection("connections")
+      .where("fromUserId", "==", toUserId)
+      .where("toUserId", "==", auth.uid)
+      .get();
+
+    if (!reverseConnections.empty) {
+      const reverse = reverseConnections.docs[0].data() as ConnectionData;
+      if (reverse.status === "blocked") {
+        throw new HttpsError("permission-denied", "Connection is blocked");
+      }
+    }
+
+    // Create connection request
+    const now = admin.firestore.Timestamp.now();
+    const connectionRef = db.collection("connections").doc();
+    const connectionData: ConnectionData = {
+      fromUserId: auth.uid,
+      toUserId,
+      fromRole: fromUserData.role as "chef" | "fan", // Type assertion safe after validation above
+      toRole: toUserData.role as "chef" | "fan", // Type assertion safe after validation above
+      connectionType,
+      status: "requested",
+      createdAt: now,
+    };
+
+    await connectionRef.set(connectionData);
+
+    // Send notification to target user
+    await db.collection("notifications").add({
+      userId: toUserId,
+      type: "connection_request",
+      title: "New Connection Request",
+      message: `${fromUserData.role === "chef" ? "A chef" : "A fan"} wants to connect with you`,
+      data: {
+        connectionId: connectionRef.id,
+        fromUserId: auth.uid,
+        fromRole: fromUserData.role,
+      },
+      status: "pending",
+      createdAt: now,
+    });
+
+    return {
+      success: true,
+      connectionId: connectionRef.id,
+      message: "Connection request sent",
+    };
+  } catch (error: any) {
+    logger.error("Request connection error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to request connection");
+  }
+});
+
+/**
+ * Accept a connection request
+ */
+export const acceptConnection = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {connectionId} = request.data as {connectionId: string};
+    if (!connectionId) {
+      throw new HttpsError("invalid-argument", "Connection ID is required");
+    }
+
+    const connectionDoc = await db.collection("connections").doc(connectionId).get();
+    if (!connectionDoc.exists) {
+      throw new HttpsError("not-found", "Connection not found");
+    }
+
+    const connectionData = connectionDoc.data() as ConnectionData;
+
+    // Verify this connection is for the current user
+    if (connectionData.toUserId !== auth.uid) {
+      throw new HttpsError("permission-denied", "You can only accept connections sent to you");
+    }
+
+    if (connectionData.status !== "requested") {
+      throw new HttpsError("failed-precondition", `Connection is not in requested status: ${connectionData.status}`);
+    }
+
+    const now = admin.firestore.Timestamp.now();
+
+    // Update connection status
+    await connectionDoc.ref.update({
+      status: "accepted",
+      acceptedAt: now,
+    });
+
+    // Update connection counts for both users
+    await updateConnectionCounts(connectionData.fromUserId, connectionData.toRole);
+    await updateConnectionCounts(connectionData.toUserId, connectionData.fromRole);
+
+    // Create chat for accepted connection
+    const participants = [connectionData.fromUserId, connectionData.toUserId].sort();
+    const chatRef = db.collection("chats").doc();
+    const chatData: ChatData = {
+      participants,
+      connectionId: connectionDoc.id,
+      updatedAt: now,
+      createdAt: now,
+    };
+    await chatRef.set(chatData);
+
+    // Send notification to requester
+    await db.collection("notifications").add({
+      userId: connectionData.fromUserId,
+      type: "connection_accepted",
+      title: "Connection Accepted",
+      message: "Your connection request has been accepted",
+      data: {
+        connectionId: connectionDoc.id,
+        chatId: chatRef.id,
+        toUserId: auth.uid,
+      },
+      status: "pending",
+      createdAt: now,
+    });
+
+    return {
+      success: true,
+      connectionId: connectionDoc.id,
+      chatId: chatRef.id,
+      message: "Connection accepted",
+    };
+  } catch (error: any) {
+    logger.error("Accept connection error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to accept connection");
+  }
+});
+
+/**
+ * Reject a connection request
+ */
+export const rejectConnection = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {connectionId} = request.data as {connectionId: string};
+    if (!connectionId) {
+      throw new HttpsError("invalid-argument", "Connection ID is required");
+    }
+
+    const connectionDoc = await db.collection("connections").doc(connectionId).get();
+    if (!connectionDoc.exists) {
+      throw new HttpsError("not-found", "Connection not found");
+    }
+
+    const connectionData = connectionDoc.data() as ConnectionData;
+
+    if (connectionData.toUserId !== auth.uid) {
+      throw new HttpsError("permission-denied", "You can only reject connections sent to you");
+    }
+
+    // Delete the connection request
+    await connectionDoc.ref.delete();
+
+    return {
+      success: true,
+      message: "Connection request rejected",
+    };
+  } catch (error: any) {
+    logger.error("Reject connection error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to reject connection");
+  }
+});
+
+/**
+ * Block a connection
+ */
+export const blockConnection = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {userId} = request.data as {userId: string};
+    if (!userId) {
+      throw new HttpsError("invalid-argument", "User ID is required");
+    }
+
+    if (userId === auth.uid) {
+      throw new HttpsError("invalid-argument", "Cannot block yourself");
+    }
+
+    const now = admin.firestore.Timestamp.now();
+
+    // Find and update/block any existing connections
+    const connections = await db
+      .collection("connections")
+      .where("fromUserId", "in", [auth.uid, userId])
+      .where("toUserId", "in", [auth.uid, userId])
+      .get();
+
+    const batch = db.batch();
+    connections.docs.forEach((doc) => {
+      batch.update(doc.ref, {
+        status: "blocked",
+        blockedAt: now,
+      });
+    });
+
+    // If no connection exists, create a blocked one
+    if (connections.empty) {
+      const fromUserDoc = await db.collection("users").doc(auth.uid).get();
+      const toUserDoc = await db.collection("users").doc(userId).get();
+      
+      if (!fromUserDoc.exists || !toUserDoc.exists) {
+        throw new HttpsError("not-found", "User not found");
+      }
+
+      const fromUserData = fromUserDoc.data() as UserData;
+      const toUserData = toUserDoc.data() as UserData;
+
+      // Only chefs and fans can be in connections
+      if (fromUserData.role !== "chef" && fromUserData.role !== "fan") {
+        throw new HttpsError("failed-precondition", "Only chefs and fans can create connections");
+      }
+      if (toUserData.role !== "chef" && toUserData.role !== "fan") {
+        throw new HttpsError("failed-precondition", "Cannot connect with this user type");
+      }
+
+      let connectionType: "fan_connection" | "fan_chef" | "chef_connection";
+      if (fromUserData.role === "fan" && toUserData.role === "fan") {
+        connectionType = "fan_connection";
+      } else if (fromUserData.role === "chef" && toUserData.role === "chef") {
+        connectionType = "chef_connection";
+      } else {
+        connectionType = "fan_chef";
+      }
+
+      const connectionRef = db.collection("connections").doc();
+      batch.set(connectionRef, {
+        fromUserId: auth.uid,
+        toUserId: userId,
+        fromRole: fromUserData.role as "chef" | "fan", // Type assertion safe after validation above
+        toRole: toUserData.role as "chef" | "fan", // Type assertion safe after validation above
+        connectionType,
+        status: "blocked",
+        createdAt: now,
+        blockedAt: now,
+      });
+    }
+
+    await batch.commit();
+
+    return {
+      success: true,
+      message: "User blocked",
+    };
+  } catch (error: any) {
+    logger.error("Block connection error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to block connection");
+  }
+});
+
+/**
+ * Get user's connections
+ */
+export const getConnections = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {status, connectionType, limit = 50} = request.data as {
+      status?: "requested" | "accepted" | "blocked";
+      connectionType?: "fan_connection" | "fan_chef" | "chef_connection";
+      limit?: number;
+    };
+
+    // Get connections where user is the requester
+    let query1 = db
+      .collection("connections")
+      .where("fromUserId", "==", auth.uid)
+      .limit(limit);
+
+    if (status) {
+      query1 = query1.where("status", "==", status);
+    }
+    if (connectionType) {
+      query1 = query1.where("connectionType", "==", connectionType);
+    }
+
+    // Get connections where user is the recipient
+    let query2 = db
+      .collection("connections")
+      .where("toUserId", "==", auth.uid)
+      .limit(limit);
+
+    if (status) {
+      query2 = query2.where("status", "==", status);
+    }
+    if (connectionType) {
+      query2 = query2.where("connectionType", "==", connectionType);
+    }
+
+    const [sentConnections, receivedConnections] = await Promise.all([
+      query1.get(),
+      query2.get(),
+    ]);
+
+    const connections = [
+      ...sentConnections.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+        direction: "sent" as const,
+        otherUserId: (doc.data() as ConnectionData).toUserId,
+      })),
+      ...receivedConnections.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+        direction: "received" as const,
+        otherUserId: (doc.data() as ConnectionData).fromUserId,
+      })),
+    ];
+
+    // Get user profiles for connections
+    const userIds = [...new Set(connections.map((c: any) => c.otherUserId))];
+    const userProfiles: any = {};
+    
+    for (const userId of userIds) {
+      const userDoc = await db.collection("users").doc(userId).get();
+      if (userDoc.exists) {
+        const userData = userDoc.data() as UserData;
+        userProfiles[userId] = {
+          id: userId,
+          email: userData.email,
+          role: userData.role,
+        };
+
+        // Get chef or fan profile for display name/avatar
+        if (userData.role === "chef") {
+          const chefProfile = await db.collection("chefProfiles").doc(userId).get();
+          if (chefProfile.exists) {
+            const profileData = chefProfile.data();
+            userProfiles[userId].name = profileData?.fullName;
+            userProfiles[userId].avatar = profileData?.avatarUrl;
+          }
+        } else {
+          const fanProfile = await db.collection("fanProfiles").doc(userId).get();
+          if (fanProfile.exists) {
+            const profileData = fanProfile.data();
+            userProfiles[userId].name = profileData?.displayName;
+            userProfiles[userId].avatar = profileData?.photoURL;
+          }
+        }
+      }
+    }
+
+    return connections.map((conn: any) => ({
+      ...conn,
+      otherUser: userProfiles[conn.otherUserId] || null,
+      createdAt: conn.createdAt?.seconds ? {seconds: conn.createdAt.seconds, nanoseconds: conn.createdAt.nanoseconds} : conn.createdAt,
+      acceptedAt: conn.acceptedAt?.seconds ? {seconds: conn.acceptedAt.seconds, nanoseconds: conn.acceptedAt.nanoseconds} : conn.acceptedAt,
+    }));
+  } catch (error: any) {
+    logger.error("Get connections error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get connections");
+  }
+});
+
+/**
+ * Get user's chats (only with accepted connections)
+ */
+export const getChats = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const chatsSnapshot = await db
+      .collection("chats")
+      .where("participants", "array-contains", auth.uid)
+      .orderBy("updatedAt", "desc")
+      .limit(50)
+      .get();
+
+    const chats = await Promise.all(
+      chatsSnapshot.docs.map(async (doc) => {
+        const chatData = doc.data() as ChatData;
+        const otherUserId = chatData.participants.find((id) => id !== auth.uid)!;
+
+        // Verify connection is still accepted
+        const connectionSnapshot = await db
+          .collection("connections")
+          .where("fromUserId", "in", [auth.uid, otherUserId])
+          .where("toUserId", "in", [auth.uid, otherUserId])
+          .where("status", "==", "accepted")
+          .limit(1)
+          .get();
+
+        if (connectionSnapshot.empty) {
+          return null; // Connection no longer accepted
+        }
+
+        // Get other user's profile
+        const userDoc = await db.collection("users").doc(otherUserId).get();
+        let otherUser: any = null;
+        if (userDoc.exists) {
+          const userData = userDoc.data() as UserData;
+          otherUser = {
+            id: otherUserId,
+            email: userData.email,
+            role: userData.role,
+          };
+
+          if (userData.role === "chef") {
+            const chefProfile = await db.collection("chefProfiles").doc(otherUserId).get();
+            if (chefProfile.exists) {
+              const profileData = chefProfile.data();
+              otherUser.name = profileData?.fullName;
+              otherUser.avatar = profileData?.avatarUrl;
+            }
+          } else {
+            const fanProfile = await db.collection("fanProfiles").doc(otherUserId).get();
+            if (fanProfile.exists) {
+              const profileData = fanProfile.data();
+              otherUser.name = profileData?.displayName;
+              otherUser.avatar = profileData?.photoURL;
+            }
+          }
+        }
+
+        return {
+          id: doc.id,
+          ...chatData,
+          otherUser,
+          updatedAt: chatData.updatedAt?.seconds ? {seconds: chatData.updatedAt.seconds, nanoseconds: chatData.updatedAt.nanoseconds} : chatData.updatedAt,
+          createdAt: chatData.createdAt?.seconds ? {seconds: chatData.createdAt.seconds, nanoseconds: chatData.createdAt.nanoseconds} : chatData.createdAt,
+        };
+      })
+    );
+
+    return chats.filter((chat) => chat !== null);
+  } catch (error: any) {
+    logger.error("Get chats error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get chats");
+  }
+});
+
+/**
+ * Get messages for a chat
+ */
+export const getMessages = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {chatId, limit = 50} = request.data as {chatId: string; limit?: number};
+    if (!chatId) {
+      throw new HttpsError("invalid-argument", "Chat ID is required");
+    }
+
+    const chatDoc = await db.collection("chats").doc(chatId).get();
+    if (!chatDoc.exists) {
+      throw new HttpsError("not-found", "Chat not found");
+    }
+
+    const chatData = chatDoc.data() as ChatData;
+
+    // Verify user is a participant
+    if (!chatData.participants.includes(auth.uid)) {
+      throw new HttpsError("permission-denied", "You are not a participant in this chat");
+    }
+
+    // Verify connection is still accepted
+    const connectionDoc = await db.collection("connections").doc(chatData.connectionId).get();
+    if (!connectionDoc.exists) {
+      throw new HttpsError("not-found", "Connection not found");
+    }
+
+    const connectionData = connectionDoc.data() as ConnectionData;
+    if (connectionData.status !== "accepted") {
+      throw new HttpsError("permission-denied", "Connection is not accepted");
+    }
+
+    const messagesSnapshot = await chatDoc.ref
+      .collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(limit)
+      .get();
+
+    const messages = messagesSnapshot.docs.map((doc) => {
+      const data = doc.data() as MessageData;
+      return {
+        id: doc.id,
+        ...data,
+        createdAt: data.createdAt?.seconds ? {seconds: data.createdAt.seconds, nanoseconds: data.createdAt.nanoseconds} : data.createdAt,
+      };
+    });
+
+    return messages.reverse(); // Return in chronological order
+  } catch (error: any) {
+    logger.error("Get messages error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to get messages");
+  }
+});
+
+/**
+ * Send a message
+ */
+export const sendMessage = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {chatId, text} = request.data as {chatId: string; text: string};
+    if (!chatId || !text) {
+      throw new HttpsError("invalid-argument", "Chat ID and message text are required");
+    }
+
+    if (text.trim().length === 0) {
+      throw new HttpsError("invalid-argument", "Message cannot be empty");
+    }
+
+    if (text.length > 1000) {
+      throw new HttpsError("invalid-argument", "Message is too long (max 1000 characters)");
+    }
+
+    const chatDoc = await db.collection("chats").doc(chatId).get();
+    if (!chatDoc.exists) {
+      throw new HttpsError("not-found", "Chat not found");
+    }
+
+    const chatData = chatDoc.data() as ChatData;
+
+    // Verify user is a participant
+    if (!chatData.participants.includes(auth.uid)) {
+      throw new HttpsError("permission-denied", "You are not a participant in this chat");
+    }
+
+    // Verify connection is still accepted
+    const connectionDoc = await db.collection("connections").doc(chatData.connectionId).get();
+    if (!connectionDoc.exists) {
+      throw new HttpsError("not-found", "Connection not found");
+    }
+
+    const connectionData = connectionDoc.data() as ConnectionData;
+    if (connectionData.status !== "accepted") {
+      throw new HttpsError("permission-denied", "Connection is not accepted");
+    }
+
+    const now = admin.firestore.Timestamp.now();
+    const otherUserId = chatData.participants.find((id) => id !== auth.uid)!;
+
+    // Create message
+    const messageRef = chatDoc.ref.collection("messages").doc();
+    const messageData: MessageData = {
+      senderId: auth.uid,
+      text: text.trim(),
+      createdAt: now,
+      readBy: [auth.uid], // Sender has read their own message
+    };
+
+    await messageRef.set(messageData);
+
+    // Update chat's last message and updatedAt
+    await chatDoc.ref.update({
+      lastMessage: {
+        text: text.trim(),
+        senderId: auth.uid,
+        createdAt: now,
+      },
+      updatedAt: now,
+    });
+
+    // Send notification to other participant
+    await db.collection("notifications").add({
+      userId: otherUserId,
+      type: "new_message",
+      title: "New Message",
+      message: text.trim().length > 50 ? text.trim().substring(0, 50) + "..." : text.trim(),
+      data: {
+        chatId,
+        senderId: auth.uid,
+      },
+      status: "pending",
+      createdAt: now,
+    });
+
+    return {
+      success: true,
+      messageId: messageRef.id,
+      message: "Message sent",
+    };
+  } catch (error: any) {
+    logger.error("Send message error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to send message");
+  }
+});
+
+/**
+ * Mark messages as read
+ */
+export const markMessagesAsRead = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {chatId} = request.data as {chatId: string};
+    if (!chatId) {
+      throw new HttpsError("invalid-argument", "Chat ID is required");
+    }
+
+    const chatDoc = await db.collection("chats").doc(chatId).get();
+    if (!chatDoc.exists) {
+      throw new HttpsError("not-found", "Chat not found");
+    }
+
+    const chatData = chatDoc.data() as ChatData;
+    if (!chatData.participants.includes(auth.uid)) {
+      throw new HttpsError("permission-denied", "You are not a participant in this chat");
+    }
+
+    // Get unread messages (messages not read by current user)
+    const allMessages = await chatDoc.ref
+      .collection("messages")
+      .where("senderId", "!=", auth.uid)
+      .get();
+
+    const batch = db.batch();
+    allMessages.docs.forEach((doc) => {
+      const messageData = doc.data() as MessageData;
+      if (!messageData.readBy.includes(auth.uid)) {
+        batch.update(doc.ref, {
+          readBy: admin.firestore.FieldValue.arrayUnion(auth.uid),
+        });
+      }
+    });
+
+    if (allMessages.docs.length > 0) {
+      await batch.commit();
+    }
+
+    return {
+      success: true,
+      message: "Messages marked as read",
+    };
+  } catch (error: any) {
+    logger.error("Mark messages as read error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to mark messages as read");
   }
 });

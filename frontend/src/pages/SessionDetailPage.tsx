@@ -23,6 +23,7 @@ import {
 import { sessionService, chefProfileService, paymentService, reviewService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import Button from '../components/ui/Button'
+import ConnectionButton from '../components/ConnectionButton'
 import toast from 'react-hot-toast'
 
 export default function SessionDetailPage() {
@@ -543,16 +544,21 @@ export default function SessionDetailPage() {
                       key={attendee.userId}
                       className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
                     >
-                      <div>
+                      <div className="flex-1">
                         <p className="font-medium text-gray-900">{attendee.name}</p>
                         <p className="text-sm text-gray-500">{attendee.email}</p>
                       </div>
-                      <div className="text-xs text-gray-500">
-                        {attendee.joinedAt?.seconds
-                          ? new Date(attendee.joinedAt.seconds * 1000).toLocaleDateString()
-                          : attendee.joinedAt
-                          ? 'Recently'
-                          : ''}
+                      <div className="flex items-center gap-3">
+                        <div className="text-xs text-gray-500">
+                          {attendee.joinedAt?.seconds
+                            ? new Date(attendee.joinedAt.seconds * 1000).toLocaleDateString()
+                            : attendee.joinedAt
+                            ? 'Recently'
+                            : ''}
+                        </div>
+                        {attendee.userId && (
+                          <ConnectionButton targetUserId={attendee.userId} size="sm" />
+                        )}
                       </div>
                     </div>
                   ))}

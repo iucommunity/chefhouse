@@ -113,6 +113,35 @@ service cloud.firestore {
       allow read, write: if false;
     }
     
+    // Connections
+    match /connections/{connectionId} {
+      // Users can read connections where they are the requester or recipient
+      allow read: if request.auth != null && (
+        resource.data.fromUserId == request.auth.uid ||
+        resource.data.toUserId == request.auth.uid
+      );
+      // No client writes - only backend functions can write connections
+      allow write: if false;
+    }
+    
+    // Chats
+    match /chats/{chatId} {
+      // Users can read chats where they are a participant
+      allow read: if request.auth != null && 
+        request.auth.uid in resource.data.participants;
+      // No client writes - only backend functions can write chats
+      allow write: if false;
+    }
+    
+    // Messages (subcollection of chats)
+    match /chats/{chatId}/messages/{messageId} {
+      // Users can read messages in chats where they are a participant
+      allow read: if request.auth != null && 
+        request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+      // No client writes - only backend functions can write messages
+      allow write: if false;
+    }
+    
     // Temporary: Allow all access for development (remove in production)
     match /{document=**} {
       allow read, write: if request.time < timestamp.date(2026, 1, 14);

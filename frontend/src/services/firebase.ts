@@ -283,6 +283,63 @@ export const venueService = {
   },
 }
 
+// Connection Service
+export const connectionService = {
+  requestConnection: async (toUserId: string) => {
+    const requestConnectionFn = httpsCallable(functions, 'requestConnection')
+    const result = await requestConnectionFn({ toUserId })
+    return result.data as { success: boolean; connectionId: string; message: string }
+  },
+  acceptConnection: async (connectionId: string) => {
+    const acceptConnectionFn = httpsCallable(functions, 'acceptConnection')
+    const result = await acceptConnectionFn({ connectionId })
+    return result.data as { success: boolean; connectionId: string; chatId: string; message: string }
+  },
+  rejectConnection: async (connectionId: string) => {
+    const rejectConnectionFn = httpsCallable(functions, 'rejectConnection')
+    const result = await rejectConnectionFn({ connectionId })
+    return result.data as { success: boolean; message: string }
+  },
+  blockConnection: async (userId: string) => {
+    const blockConnectionFn = httpsCallable(functions, 'blockConnection')
+    const result = await blockConnectionFn({ userId })
+    return result.data as { success: boolean; message: string }
+  },
+  getConnections: async (params?: {
+    status?: 'requested' | 'accepted' | 'blocked'
+    connectionType?: 'fan_connection' | 'fan_chef' | 'chef_connection'
+    limit?: number
+  }) => {
+    const getConnectionsFn = httpsCallable(functions, 'getConnections')
+    const result = await getConnectionsFn(params || {})
+    return result.data as any[]
+  },
+}
+
+// Messaging Service
+export const messagingService = {
+  getChats: async () => {
+    const getChatsFn = httpsCallable(functions, 'getChats')
+    const result = await getChatsFn({})
+    return result.data as any[]
+  },
+  getMessages: async (chatId: string, limit?: number) => {
+    const getMessagesFn = httpsCallable(functions, 'getMessages')
+    const result = await getMessagesFn({ chatId, limit })
+    return result.data as any[]
+  },
+  sendMessage: async (chatId: string, text: string) => {
+    const sendMessageFn = httpsCallable(functions, 'sendMessage')
+    const result = await sendMessageFn({ chatId, text })
+    return result.data as { success: boolean; messageId: string; message: string }
+  },
+  markMessagesAsRead: async (chatId: string) => {
+    const markMessagesAsReadFn = httpsCallable(functions, 'markMessagesAsRead')
+    const result = await markMessagesAsReadFn({ chatId })
+    return result.data as { success: boolean; message: string }
+  },
+}
+
 // Session Service
 export const sessionService = {
   // Create session
@@ -695,5 +752,7 @@ export default {
   fanProfile: fanProfileService,
   admin: adminService,
   venue: venueService,
+  connection: connectionService,
+  messaging: messagingService,
 }
 

@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, Building2 } from 'lucide-react'
+import { Search, User, Menu, X, ChefHat, Compass, Heart, Bell, Building2, MessageSquare } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -93,6 +93,18 @@ export default function MainNav() {
             >
               <Search className="h-5 w-5 text-gray-700" />
             </motion.button>
+
+            {/* Messages */}
+            {currentUser && (
+              <Link
+                to="/messages"
+                className={`p-2.5 rounded-lg hover:bg-gray-100 transition-colors relative ${
+                  isActive('/messages') ? 'bg-primary-50' : ''
+                }`}
+              >
+                <MessageSquare className={`h-5 w-5 ${isActive('/messages') ? 'text-primary-500' : 'text-gray-700'}`} />
+              </Link>
+            )}
 
             {/* Notifications */}
             <motion.button

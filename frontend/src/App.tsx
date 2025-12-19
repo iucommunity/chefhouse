@@ -44,6 +44,8 @@ function App() {
           <Route path="admin/dashboard" element={<AdminDashboardPage />} />
           <Route path="venues" element={<VenuesPage />} />
           <Route path="venue/:id" element={<VenueDetailPage />} />
+          <Route path="messages" element={<MessagesPage />} />
+          <Route path="messages/:chatId" element={<ChatPage />} />
           <Route path="chef/:id" element={<ChefDetailPage />} />
           <Route path="chef/profile/create" element={<ChefProfileCreatePage />} />
           <Route path="chef/session/create" element={<SessionCreatePage />} />

@@ -9,9 +9,11 @@ import {
   Sparkles, 
   CheckCircle
 } from 'lucide-react'
-import { chefProfileService } from '../services/firebase'
+import { chefProfileService, firestoreService } from '../services/firebase'
 import { auth } from '../config/firebase'
 import Button from '../components/ui/Button'
+import ConnectionButton from '../components/ConnectionButton'
+import { Users } from 'lucide-react'
 
 export default function ChefDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -32,6 +34,18 @@ export default function ChefDetailPage() {
     },
     enabled: !!id,
   })
+
+  // Get user data for connection counts
+  const { data: userData } = useQuery({
+    queryKey: ['userData', id],
+    queryFn: async () => {
+      if (!id) return null
+      return await firestoreService.getUser(id)
+    },
+    enabled: !!id,
+  })
+
+  const connectionCounts = (userData as any)?.connections || {}
 
   if (isLoading) {
     return (
@@ -110,14 +124,17 @@ export default function ChefDetailPage() {
                   <p className="text-xl text-gray-600 mb-4">{profile.chefTitle}</p>
                 )}
               </div>
-              {isOwnProfile && (
-                <Button
-                  variant="secondary"
-                  onClick={() => window.location.href = '/chef/profile/create'}
-                >
-                  Edit Profile
-                </Button>
-              )}
+              <div className="flex items-center gap-2">
+                {!isOwnProfile && id && <ConnectionButton targetUserId={id} />}
+                {isOwnProfile && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => window.location.href = '/chef/profile/create'}
+                  >
+                    Edit Profile
+                  </Button>
+                )}
+              </div>
             </div>
 
             {profile.primaryLocation && (
@@ -131,6 +148,22 @@ export default function ChefDetailPage() {
               <p className="text-gray-700 leading-relaxed mb-6 max-w-2xl">
                 {profile.introStatement}
               </p>
+            )}
+
+            {/* Connection Counts */}
+            {(connectionCounts.totalCount > 0 || connectionCounts.fanCount > 0 || connectionCounts.chefCount > 0) && (
+              <div className="flex items-center gap-4 text-sm text-gray-600 mb-6">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4" />
+                  <span className="font-medium">{connectionCounts.totalCount || 0} connections</span>
+                </div>
+                {connectionCounts.chefCount > 0 && (
+                  <span className="text-gray-500">{connectionCounts.chefCount} chefs</span>
+                )}
+                {connectionCounts.fanCount > 0 && (
+                  <span className="text-gray-500">{connectionCounts.fanCount} fans</span>
+                )}
+              </div>
             )}
           </div>
         </motion.div>
