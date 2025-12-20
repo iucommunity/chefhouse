@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { MessageSquare, UserPlus, Check, X, User, ChefHat, Search, Send, MoreVertical } from 'lucide-react'
 import { connectionService, messagingService } from '../services/firebase'
@@ -11,7 +11,6 @@ import toast from 'react-hot-toast'
 type TabType = 'chats' | 'connections' | 'requests'
 
 export default function MessagesPage() {
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedChatId = searchParams.get('chat')
@@ -22,7 +21,7 @@ export default function MessagesPage() {
   const { data: currentUser } = useQuery({
     queryKey: ['currentUser'],
     queryFn: async () => {
-      return new Promise((resolve) => {
+      return new Promise<typeof auth.currentUser>((resolve) => {
         const unsubscribe = auth.onAuthStateChanged((user) => {
           unsubscribe()
           resolve(user)
@@ -128,11 +127,11 @@ export default function MessagesPage() {
   }
 
   return (
-    <div className="h-screen flex flex-col bg-gray-100">
+    <div className="h-screen flex flex-col bg-gray-100 overflow-hidden">
       {/* Two Panel Layout */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 overflow-hidden min-h-0">
         {/* Left Panel - Conversations List */}
-        <div className="w-full md:w-96 bg-white border-r border-gray-200 flex flex-col">
+        <div className="w-full md:w-96 bg-white border-r border-gray-200 flex flex-col overflow-hidden">
           {/* Header */}
           <div className="p-4 border-b border-gray-200 bg-white">
             <h1 className="text-2xl font-heading font-bold text-gray-900 mb-4">
@@ -192,7 +191,7 @@ export default function MessagesPage() {
           </div>
 
           {/* Conversations List */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden">
             {activeTab === 'chats' && (
               <ChatsList 
                 chats={filteredChats} 
@@ -221,8 +220,8 @@ export default function MessagesPage() {
         </div>
 
         {/* Right Panel - Chat View */}
-        <div className="flex-1 flex flex-col bg-gray-50">
-          {selectedChat ? (
+        <div className="flex-1 flex flex-col bg-gray-50 overflow-hidden">
+          {selectedChat && currentUser ? (
             <ChatView chat={selectedChat} currentUserId={currentUser.uid} />
           ) : (
             <div className="flex-1 flex items-center justify-center">
@@ -634,9 +633,9 @@ function ChatView({ chat, currentUserId }: { chat: any; currentUserId: string })
   }
 
   return (
-    <div className="flex flex-col h-full bg-white">
+    <div className="flex flex-col h-full bg-white overflow-hidden">
       {/* Chat Header */}
-      <div className="p-4 border-b border-gray-200 bg-white flex items-center justify-between">
+      <div className="p-4 border-b border-gray-200 bg-white flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center flex-shrink-0">
             {chat.otherUser?.avatar ? (
@@ -672,7 +671,7 @@ function ChatView({ chat, currentUserId }: { chat: any; currentUserId: string })
       </div>
 
       {/* Messages Area */}
-      <div className="flex-1 overflow-y-auto p-4 bg-gray-50">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 bg-gray-50 min-h-0">
         {messages.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <div className="text-center">
@@ -732,7 +731,7 @@ function ChatView({ chat, currentUserId }: { chat: any; currentUserId: string })
       </div>
 
       {/* Message Input */}
-      <div className="p-4 border-t border-gray-200 bg-white">
+      <div className="p-4 border-t border-gray-200 bg-white flex-shrink-0">
         <form onSubmit={handleSendMessage} className="flex items-center gap-2">
           <input
             type="text"

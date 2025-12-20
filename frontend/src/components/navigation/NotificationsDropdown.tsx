@@ -94,9 +94,9 @@ export default function NotificationsDropdown({ isOpen, onClose }: Notifications
     if (notification.type === 'connection_request' && notification.data?.connectionId) {
       navigate('/messages')
     } else if (notification.type === 'connection_accepted' && notification.data?.chatId) {
-      navigate(`/messages/${notification.data.chatId}`)
+      navigate(`/messages?chat=${notification.data.chatId}`)
     } else if (notification.type === 'new_message' && notification.data?.chatId) {
-      navigate(`/messages/${notification.data.chatId}`)
+      navigate(`/messages?chat=${notification.data.chatId}`)
     } else if (notification.type === 'payment_confirmation' && notification.sessionId) {
       navigate(`/session/${notification.sessionId}`)
     } else if (notification.sessionId) {
