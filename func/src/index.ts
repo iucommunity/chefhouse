@@ -6786,11 +6786,17 @@ export const getConnections = onCall(async (request) => {
  */
 export const getChats = onCall(async (request) => {
   try {
+    // Validate request
+    if (!request || !request.auth) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    
     const {auth} = request;
     if (!auth || !auth.uid) {
       throw new HttpsError("unauthenticated", "User must be authenticated");
     }
 
+    // Try to get chats with ordering first, fallback to unordered if index not ready
     let chatsSnapshot;
     try {
       chatsSnapshot = await db
@@ -6800,22 +6806,43 @@ export const getChats = onCall(async (request) => {
         .limit(50)
         .get();
     } catch (queryError: any) {
-      logger.error("Firestore query error in getChats", {
-        error: queryError.message,
-        code: queryError.code,
-      });
-      // Check if it's an index error
+      // If index error, try without orderBy as fallback
       if (queryError.code === "failed-precondition" || queryError.message?.includes("index")) {
-        throw new HttpsError(
-          "failed-precondition",
-          `Firestore index required. Please create a composite index for the 'chats' collection with fields: participants (array-contains) and updatedAt (descending).`
-        );
+        logger.warn("Index not ready, using fallback query without orderBy");
+        try {
+          chatsSnapshot = await db
+            .collection("chats")
+            .where("participants", "array-contains", auth.uid)
+            .limit(50)
+            .get();
+        } catch (fallbackError: any) {
+          logger.error("Fallback query also failed", fallbackError);
+          throw new HttpsError(
+            "failed-precondition",
+            `Firestore index required. Please create a composite index for the 'chats' collection with fields: participants (array-contains) and updatedAt (descending). The index may still be building - please wait a few minutes and try again.`
+          );
+        }
+      } else {
+        logger.error("Firestore query error in getChats", {
+          error: queryError.message,
+          code: queryError.code,
+        });
+        throw new HttpsError("internal", `Database query failed: ${queryError.message}`);
       }
-      throw new HttpsError("internal", `Database query failed: ${queryError.message}`);
+    }
+    
+    // Sort in memory if we used fallback query
+    const chatsDocs = chatsSnapshot.docs;
+    if (chatsDocs.length > 0 && !chatsSnapshot.query.orderBy) {
+      chatsDocs.sort((a, b) => {
+        const aTime = a.data().updatedAt?.toMillis() || 0;
+        const bTime = b.data().updatedAt?.toMillis() || 0;
+        return bTime - aTime; // Descending order
+      });
     }
 
     const chats = await Promise.all(
-      chatsSnapshot.docs.map(async (doc) => {
+      chatsDocs.map(async (doc) => {
         try {
           const chatData = doc.data() as ChatData;
           

@@ -319,24 +319,30 @@ export const connectionService = {
 // Messaging Service
 export const messagingService = {
   getChats: async () => {
+    const getChatsFn = httpsCallable(functions, 'getChats')
     try {
-      // Ensure user is authenticated before calling
-      const { auth } = await import('../config/firebase')
-      const currentUser = auth.currentUser
-      if (!currentUser) {
-        throw new Error('User must be authenticated to get chats')
-      }
-      
-      const getChatsFn = httpsCallable(functions, 'getChats')
       const result = await getChatsFn({})
       return result.data as any[]
     } catch (error: any) {
+      // Log the full error for debugging
+      console.error('getChats error:', {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+      })
+      
       // Re-throw with more context
       if (error.code === 'unauthenticated' || error.message?.includes('authenticated')) {
         throw new Error('User must be authenticated to get chats')
       }
       if (error.code === 'functions/not-found') {
         throw new Error('Function not found. Please check if the function is deployed.')
+      }
+      if (error.code === 'functions/invalid-argument') {
+        throw new Error('Invalid request. Please try again.')
+      }
+      if (error.code === 'functions/failed-precondition') {
+        throw new Error('Database index is still building. Please wait a few minutes and try again.')
       }
       throw error
     }
