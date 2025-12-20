@@ -671,7 +671,7 @@ function ChatView({ chat, currentUserId }: { chat: any; currentUserId: string })
       </div>
 
       {/* Messages Area */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 bg-gray-50 min-h-0">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 bg-gray-50 min-h-0 scrollbar-hide">
         {messages.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <div className="text-center">
