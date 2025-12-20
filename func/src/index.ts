@@ -239,6 +239,9 @@ interface ChatData {
   };
   updatedAt: admin.firestore.Timestamp;
   createdAt: admin.firestore.Timestamp;
+  typing?: {
+    [userId: string]: admin.firestore.Timestamp; // Track who is typing and when
+  };
 }
 
 interface MessageData {
@@ -7116,6 +7119,50 @@ export const sendMessage = onCall(async (request) => {
       throw error;
     }
     throw new HttpsError("internal", error.message || "Failed to send message");
+  }
+});
+
+/**
+ * Update typing status
+ */
+export const updateTypingStatus = onCall(async (request) => {
+  try {
+    const {auth} = request;
+    if (!auth || !auth.uid) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+
+    const {chatId, isTyping} = request.data as {chatId: string; isTyping: boolean};
+    if (!chatId) {
+      throw new HttpsError("invalid-argument", "Chat ID is required");
+    }
+
+    const chatDoc = await db.collection("chats").doc(chatId).get();
+    if (!chatDoc.exists) {
+      throw new HttpsError("not-found", "Chat not found");
+    }
+
+    const chatData = chatDoc.data() as ChatData;
+    if (!chatData.participants.includes(auth.uid)) {
+      throw new HttpsError("permission-denied", "You are not a participant in this chat");
+    }
+
+    const updateData: any = {};
+    if (isTyping) {
+      updateData[`typing.${auth.uid}`] = admin.firestore.FieldValue.serverTimestamp();
+    } else {
+      updateData[`typing.${auth.uid}`] = admin.firestore.FieldValue.delete();
+    }
+
+    await chatDoc.ref.update(updateData);
+
+    return {success: true};
+  } catch (error: any) {
+    logger.error("Update typing status error", error);
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    throw new HttpsError("internal", error.message || "Failed to update typing status");
   }
 });
 

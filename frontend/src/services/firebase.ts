@@ -367,6 +367,11 @@ export const messagingService = {
     const result = await markMessagesAsReadFn({ chatId })
     return result.data as { success: boolean; message: string }
   },
+  updateTypingStatus: async (chatId: string, isTyping: boolean) => {
+    const updateTypingStatusFn = httpsCallable(functions, 'updateTypingStatus')
+    const result = await updateTypingStatusFn({ chatId, isTyping })
+    return result.data as { success: boolean }
+  },
 }
 
 // Session Service
